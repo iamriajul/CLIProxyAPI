@@ -34,6 +34,8 @@ func builtInGrants(register func(Authenticator, string, string, ...string)) {
 	register(NewKimiAIDotAuthenticator(), "", "kimi")
 	register(CopilotAuthenticator{}, "", "copilot")
 	register(NewMetaAuthenticator(), "", "meta")
+	// Fork: Z.AI provisions durable keys, so it has no refresh family.
+	register(NewZaiAuthenticator(), "", "")
 }
 
 // NewDefaultManager creates the standalone interactive login manager. Copilot
@@ -67,6 +69,10 @@ func init() {
 	coreauth.RegisterRefreshLeadProvider("kimi.com", NewKimiAuthenticator().RefreshLead)
 	// Standalone management also normalizes the Meta device-session aliases.
 	callbackNames["meta"], callbackNames["muse"] = "meta", "meta"
+	// Fork: the Z.AI management flow normalizes its aliases the same way.
+	for _, alias := range []string{"zai", "zhipu", "glm", "zai-coding-plan"} {
+		callbackNames[alias] = "zai"
+	}
 }
 
 // LookupOAuthProvider looks up an exact credential provider. Callback aliases
