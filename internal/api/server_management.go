@@ -110,11 +110,11 @@ var retiredManagementRoutes = func() map[string]struct{} {
 		"logs", "request-error-logs", "request-error-logs/:name", "request-log-by-id/:id", "auth-files",
 		"auth-files/models", "model-definitions/:channel", "auth-files/download", "oauth-callback",
 		"anthropic-auth-url", "codex-auth-url", "antigravity-auth-url", "kimi-auth-url", "kimi-ai-auth-url",
-		"xai-auth-url", "devin-auth-url", "meta-auth-url", "get-auth-status",
+		"xai-auth-url", "devin-auth-url", "meta-auth-url", "zai-auth-url", "get-auth-status",
 	})
 	reserve([]string{"POST"}, []string{
 		"api-call", "reset-quota", "quota/fetch", "quota/reset", "auth-files", "auth-files/refresh",
-		"vertex/import", "opencode/import", "oauth-callback",
+		"vertex/import", "opencode/import", "zai/import", "oauth-callback",
 	})
 	reserve([]string{"PUT"}, []string{"config.yaml"})
 	reserve([]string{"PATCH"}, []string{"auth-files/status", "auth-files/fields"})

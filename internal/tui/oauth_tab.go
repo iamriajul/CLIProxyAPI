@@ -25,6 +25,7 @@ var oauthProviders = []oauthProvider{
 	{"Antigravity", "antigravity", "🟪", false},
 	{"Kimi (kimi.com)", "kimi", "🟫", true},
 	{"Kimi (kimi.ai)", "kimi-ai", "🟫", true},
+	{"Z.AI", "zai", "🟪", true},
 	{"xAI", "xai", "⬛", true},
 	{"Meta", "meta", "🔵", true},
 	{"Google AI Ultra", "google-ultra", "🔷", false},
