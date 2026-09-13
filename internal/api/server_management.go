@@ -114,7 +114,7 @@ var retiredManagementRoutes = func() map[string]struct{} {
 	})
 	reserve([]string{"POST"}, []string{
 		"api-call", "reset-quota", "quota/fetch", "quota/reset", "auth-files", "auth-files/refresh",
-		"vertex/import", "oauth-callback",
+		"vertex/import", "opencode/import", "oauth-callback",
 	})
 	reserve([]string{"PUT"}, []string{"config.yaml"})
 	reserve([]string{"PATCH"}, []string{"auth-files/status", "auth-files/fields"})
