@@ -107,6 +107,7 @@ func detectChangedProviders(oldData, newData *staticModelsJSON) []string {
 		{"devin", oldData.Devin, newData.Devin},
 		{"meta", oldData.Meta, newData.Meta},
 		{"google-ultra", oldData.GoogleUltra, newData.GoogleUltra},
+		{"opencode", oldData.Opencode, newData.Opencode},
 	}
 
 	seen := make(map[string]bool, len(sections))
@@ -238,6 +239,7 @@ func validateModelsCatalog(data *staticModelsJSON) error {
 		{name: "xai", models: data.XAI},
 		{name: "meta", models: data.Meta},
 		{name: "google-ultra", models: data.GoogleUltra},
+		{name: "opencode", models: data.Opencode},
 	}
 
 	for _, section := range requiredSections {
