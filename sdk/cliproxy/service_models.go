@@ -173,6 +173,8 @@ func (s *Service) registerModelsForAuthWithConfigAndCache(ctx context.Context, c
 			registry.GetCodexProModels, registry.GetCodexPlusModels, registry.GetCodexTeamModels, registry.GetCodexFreeModels)
 	case "kimi", "kimi-ai", "kimi.ai", "kimi.com":
 		models = registry.GetKimiModels()
+	case "opencode", "opencode-go", "opencode_go":
+		models = registry.GetOpencodeModels()
 	case "xai":
 		models = registry.GetXAIModels()
 		if entry := resolveConfigXAIKeyForConfig(cfg, a); entry != nil {
