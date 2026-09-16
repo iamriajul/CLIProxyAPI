@@ -1060,7 +1060,6 @@ var oauthV8Provider = map[string]string{
 	"devin-auth-url":        "devin",
 	"meta-auth-url":         "meta",
 	"google-ultra-auth-url": "google-ultra",
-	"muse-auth-url":         "muse",
 	"zai-auth-url":          "zai",
 }
 
