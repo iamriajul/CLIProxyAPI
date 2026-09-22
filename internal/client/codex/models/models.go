@@ -733,7 +733,7 @@ func applyCodexClientModelMetadataWithProviders(entry map[string]any, id string,
 	contextWindow := intModelValue(model, "context_length")
 	thinkingSupport := codexClientThinkingSupport(model)
 
-	if info != nil {
+	if info != nil && info.Type != "opencode" && info.Type != "zai" {
 		if displayName == "" {
 			displayName = strings.TrimSpace(info.DisplayName)
 		}
