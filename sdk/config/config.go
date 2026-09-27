@@ -6,6 +6,7 @@ package config
 
 import (
 	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/websearch"
 	"gopkg.in/yaml.v3"
 )
 
@@ -45,6 +46,7 @@ type PayloadReplaceRule = internalconfig.PayloadReplaceRule
 type PayloadReplaceTarget = internalconfig.PayloadReplaceTarget
 type PayloadReplacement = internalconfig.PayloadReplacement
 type PayloadModelRule = internalconfig.PayloadModelRule
+type WebSearchConfig = websearch.Config
 
 type ProxyConnectionPoolConfig = internalconfig.ProxyConnectionPoolConfig
 type GeminiKey = internalconfig.GeminiKey
