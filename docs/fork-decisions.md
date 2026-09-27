@@ -161,3 +161,36 @@ grep -q "model_group/info" internal/api/server_routes.go
 grep -q "handleLiteLLMModelInfo" internal/api/server_litellm.go
 go test ./internal/api/ -run 'TestLiteLLMDiscovery'
 ```
+
+## claude-auto-mode-classifier
+
+**Anthropic auto-mode server-side classifier review survives the proxy**
+
+Claude Code's auto mode asks Anthropic's server to review an action as part
+of the session's own model requests. That travels as the `safeguards` request
+field plus the `dangerous-tool-use` beta, and the verdict returns as
+`safeguard_results` on `message_delta`. A gateway that breaks either half
+makes the client fall back to its own billable classifier requests — the
+notice in <https://code.claude.com/docs/en/auto-mode-classifier-billing> and
+the failure behind router-for-me/CLIProxyAPI#6015.
+
+Anthropic upstreams pass both halves through untouched. The fork closes one
+gap: `safeguards` is stripped for non-Anthropic Claude-compatible upstreams
+(Kimi, custom gateways), which reject unknown top-level fields and would turn
+every auxiliary request into a hard 400; it is kept for Anthropic, where
+dropping it would silently disable the review the request asks for. The
+gateway hint headers are upstream's: since v8.1.15 upstream forwards a
+confirmed caller's `X-Claude-Code-Request-Class` and keeps
+`X-Claude-Code-Prompt-Id` in step with the billing `cc_prompt_id` it writes.
+The fork added `X-Claude-Code-Prompt-Id` to the hint list until upstream took
+it over in v8.1.15; the fork tests now pin upstream's contract (a confirmed
+class survives, a spoofed one never reaches Anthropic).
+
+Unaffected by design: a Codex or Gemini harness sends Responses/Gemini wire
+format, whose translator rebuilds the body from modeled fields, so there is
+no `safeguards` to carry and no server-side review to request.
+
+```bash
+grep -q 'stripAnthropicOnlyClassifierFields' internal/runtime/executor/claude_executor_request.go
+go test ./internal/runtime/executor/ -run 'TestClaudeExecutor_AutoModeClassifier'
+```
