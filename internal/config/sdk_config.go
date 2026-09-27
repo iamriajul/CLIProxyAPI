@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/json"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/websearch"
 	"gopkg.in/yaml.v3"
 )
 
@@ -119,6 +120,10 @@ type SDKConfig struct {
 	// 0 (default) keeps HTTP 429 Too Many Requests; values in [400, 599] are
 	// honored as-is, and out-of-range values fall back to 429.
 	CooldownStatusCode int `yaml:"cooldown-status-code" json:"cooldown-status-code"`
+
+	// WebSearch configures proxy-side web search for models whose upstream
+	// has no native search support. Disabled by default.
+	WebSearch websearch.Config `yaml:"web-search" json:"web-search"`
 }
 
 // EffectiveCooldownStatusCode returns the client-facing HTTP status code used
