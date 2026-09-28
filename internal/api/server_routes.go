@@ -78,7 +78,7 @@ func (s *Server) setupRoutes() {
 		v1.POST("/files", openaiResponsesHandlers.UploadVideo)
 		v1.DELETE("/files/:file_id", openaiResponsesHandlers.DeleteVideo)
 		v1.GET("/quota", s.handleInferenceQuota)
-		v1.GET("/last-request-tps", s.handleLastRequestTPS)
+		v1.GET("/last-request-stats", s.handleLastRequestStats)
 		v1.GET("/model/info", s.handleLiteLLMModelInfo)
 		v1.POST("/chat/completions", openaiHandlers.ChatCompletions)
 		v1.POST("/completions", openaiHandlers.Completions)
