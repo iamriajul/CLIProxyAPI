@@ -618,6 +618,7 @@ type authUnavailableError struct {
 	cause           error
 	base            *Error
 	retryAfter      time.Duration
+	recoverAt       time.Time
 	blockingSummary string
 }
 
@@ -639,6 +640,7 @@ func newAuthUnavailableErrorWithCauseAndSummary(next, now time.Time, cause error
 			cause:           cause,
 			base:            err,
 			retryAfter:      next.Sub(now),
+			recoverAt:       next.UTC(),
 			blockingSummary: blockingSummary,
 		}
 	}
@@ -672,6 +674,19 @@ func AuthUnavailableBlockingSummary(err error) string {
 	return ""
 }
 
+func (e *authUnavailableError) EarliestRecoveryTime() (time.Time, bool) {
+	if e == nil {
+		return time.Time{}, false
+	}
+	if !e.recoverAt.IsZero() {
+		return e.recoverAt.UTC(), true
+	}
+	if e.retryAfter > 0 {
+		return time.Now().Add(e.retryAfter).UTC(), true
+	}
+	return time.Time{}, false
+}
+
 func (e *authUnavailableError) Error() string {
 	if e == nil || e.base == nil {
 		return ""
@@ -688,7 +703,15 @@ func (e *authUnavailableError) Error() string {
 		}
 	}
 	if len(parts) > 0 {
-		return fmt.Sprintf("%s (%s)", baseText, strings.Join(parts, "; "))
+		baseText = fmt.Sprintf("%s (%s)", baseText, strings.Join(parts, "; "))
+	}
+	if rec, ok := e.EarliestRecoveryTime(); ok && !rec.IsZero() {
+		if !strings.Contains(baseText, "RETRY_AFTER:") {
+			suffix := FormatRetryAfterSuffix(rec)
+			if suffix != "" {
+				baseText = fmt.Sprintf("%s %s", baseText, suffix)
+			}
+		}
 	}
 	return baseText
 }
@@ -764,6 +787,7 @@ func (e *authUnavailableError) WithAuthError(cause *Error) error {
 		cause:           e.cause,
 		base:            cause,
 		retryAfter:      e.retryAfter,
+		recoverAt:       e.recoverAt,
 		blockingSummary: e.blockingSummary,
 	}
 }

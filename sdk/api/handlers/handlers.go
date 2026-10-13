@@ -80,7 +80,7 @@ func BuildErrorResponseBody(status int, errText string) []byte {
 // preserving structured classifications (such as terminal upstream auth failures and retryable flags)
 // present in err.
 func BuildErrorResponseBodyWithError(status int, errText string, err error) []byte {
-	return buildErrorResponseBodyWithError(status, errText, err, false)
+	return buildErrorResponseBodyWithError(status, errText, err, false, false)
 }
 
 func extractJSONErrorMessage(raw string) string {
@@ -93,7 +93,9 @@ func extractJSONErrorMessage(raw string) string {
 	return ""
 }
 
-func buildErrorResponseBodyWithError(status int, errText string, err error, forceRebuildJSON bool) []byte {
+// directBody marks errText as a direct upstream response body: it keeps its
+// message verbatim, so it never gains the RETRY_AFTER suffix.
+func buildErrorResponseBodyWithError(status int, errText string, err error, forceRebuildJSON, directBody bool) []byte {
 	if status <= 0 {
 		status = http.StatusInternalServerError
 	}
@@ -105,6 +107,12 @@ func buildErrorResponseBodyWithError(status int, errText string, err error, forc
 	}
 
 	trimmed := strings.TrimSpace(errText)
+	var retrySuffix string
+	if err != nil && !directBody {
+		if rec, ok := coreauth.EarliestRecoveryTime(err); ok && !rec.IsZero() {
+			retrySuffix = coreauth.FormatRetryAfterSuffix(rec)
+		}
+	}
 
 	if coreauth.IsTerminalAuthError(err) {
 		message := errText
@@ -112,6 +120,9 @@ func buildErrorResponseBodyWithError(status int, errText string, err error, forc
 			if extracted := extractJSONErrorMessage(trimmed); extracted != "" {
 				message = extracted
 			}
+		}
+		if retrySuffix != "" && !strings.Contains(message, "RETRY_AFTER:") {
+			message = fmt.Sprintf("%s %s", message, retrySuffix)
 		}
 		r := false
 		payload, errMarshal := json.Marshal(ErrorResponse{
@@ -129,6 +140,19 @@ func buildErrorResponseBodyWithError(status int, errText string, err error, forc
 	}
 
 	if trimmed != "" && json.Valid([]byte(trimmed)) {
+		if retrySuffix != "" && !strings.Contains(trimmed, "RETRY_AFTER:") {
+			if msgNode := ojson.GetBytes([]byte(trimmed), "error.message"); msgNode.Exists() {
+				newMsg := fmt.Sprintf("%s %s", msgNode.String(), retrySuffix)
+				if updated, errSet := ojson.SetBytes([]byte(trimmed), "error.message", newMsg); errSet == nil {
+					trimmed = string(updated)
+				}
+			} else if msgNode := ojson.GetBytes([]byte(trimmed), "message"); msgNode.Exists() {
+				newMsg := fmt.Sprintf("%s %s", msgNode.String(), retrySuffix)
+				if updated, errSet := ojson.SetBytes([]byte(trimmed), "message", newMsg); errSet == nil {
+					trimmed = string(updated)
+				}
+			}
+		}
 		if !forceRebuildJSON {
 			var compact bytes.Buffer
 			if errCompact := json.Compact(&compact, []byte(trimmed)); errCompact == nil {
@@ -191,6 +215,10 @@ func buildErrorResponseBodyWithError(status int, errText string, err error, forc
 			return []byte(fmt.Sprintf(`{"error":{"message":%q,"type":"server_error","code":"session_auth_unavailable","retryable":%t}}`, errText, r))
 		}
 		return payload
+	}
+
+	if retrySuffix != "" && !strings.Contains(errText, "RETRY_AFTER:") {
+		errText = fmt.Sprintf("%s %s", errText, retrySuffix)
 	}
 
 	errType := "invalid_request_error"
