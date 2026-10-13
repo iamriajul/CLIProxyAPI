@@ -11,6 +11,8 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 	"golang.org/x/net/context"
 )
 
@@ -216,7 +218,8 @@ func (h *BaseAPIHandler) WriteErrorResponse(c *gin.Context, msg *interfaces.Erro
 		}
 	}
 
-	body := buildErrorResponseBodyWithError(status, errText, errCause, statusOverridden)
+	directBody := msg != nil && msg.DirectResponse && len(bytes.TrimSpace(msg.Body)) > 0
+	body := buildErrorResponseBodyWithError(status, errText, errCause, statusOverridden, directBody)
 	// Append first to preserve upstream response logs, then drop duplicate payloads if already recorded.
 	var previous []byte
 	if existing, exists := c.Get("API_RESPONSE"); exists {
@@ -281,6 +284,24 @@ func (h *BaseAPIHandler) writeDirectErrorResponse(c *gin.Context, status int, ms
 		}
 	}
 	body := bytes.Clone(msg.Body)
+	if msg != nil && msg.Error != nil {
+		if rec, ok := coreauth.EarliestRecoveryTime(msg.Error); ok && !rec.IsZero() {
+			suffix := coreauth.FormatRetryAfterSuffix(rec)
+			if suffix != "" && !bytes.Contains(body, []byte("RETRY_AFTER:")) {
+				if gjson.GetBytes(body, "error.message").Exists() {
+					msgVal := gjson.GetBytes(body, "error.message").String()
+					if updated, errSet := sjson.SetBytes(body, "error.message", fmt.Sprintf("%s %s", msgVal, suffix)); errSet == nil {
+						body = updated
+					}
+				} else if gjson.GetBytes(body, "message").Exists() {
+					msgVal := gjson.GetBytes(body, "message").String()
+					if updated, errSet := sjson.SetBytes(body, "message", fmt.Sprintf("%s %s", msgVal, suffix)); errSet == nil {
+						body = updated
+					}
+				}
+			}
+		}
+	}
 	appendAPIResponse(c, body)
 	if !c.Writer.Written() && c.Writer.Header().Get("Content-Type") == "" {
 		c.Writer.Header().Set("Content-Type", "application/json")
