@@ -358,7 +358,11 @@ func parseWebSearchGroundingSupports(groundingMetadata ojson.Result) []webSearch
 				if chunkIndex < 0 || chunkIndex >= len(chunkData) {
 					continue
 				}
-				parsed.ChunkURLs = append(parsed.ChunkURLs, chunkData[chunkIndex].URL)
+				url := strings.TrimSpace(chunkData[chunkIndex].URL)
+				if url == "" {
+					continue
+				}
+				parsed.ChunkURLs = append(parsed.ChunkURLs, url)
 				if parsed.ChunkTitle == "" {
 					parsed.ChunkTitle = chunkData[chunkIndex].Title
 				}
