@@ -304,6 +304,14 @@ func SafeResponseHeaders(err error) http.Header {
 	if errors.As(err, &poolCooldown) && poolCooldown != nil {
 		return poolCooldown.SafeResponseHeaders()
 	}
+	// A recovery carrier holds the instant the client is told in the body, so
+	// the header must agree with it rather than with one attempt's hint.
+	var carrier *recoveryTimeCarrierError
+	if errors.As(err, &carrier) && carrier != nil {
+		if header := carrier.SafeResponseHeaders(); header != nil {
+			return header
+		}
+	}
 	var poolRetry *poolRetryAfterError
 	if errors.As(err, &poolRetry) && poolRetry != nil {
 		return poolRetry.SafeResponseHeaders()
