@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -19,6 +21,10 @@ type RecoveryTimeProvider interface {
 func EarliestRecoveryTime(err error) (time.Time, bool) {
 	if err == nil {
 		return time.Time{}, false
+	}
+	var pool *poolCooldownTerminalError
+	if errors.As(err, &pool) && pool.restampsRecovery() {
+		return pool.deadline.UTC(), true
 	}
 	var rtp RecoveryTimeProvider
 	if errors.As(err, &rtp) && rtp != nil {
@@ -42,15 +48,6 @@ func EarliestRecoveryTime(err error) (time.Time, bool) {
 			return time.Now().Add(*ra).UTC(), true
 		}
 	}
-	type retryAfterGetter interface {
-		RetryAfter() *time.Duration
-	}
-	var rag retryAfterGetter
-	if errors.As(err, &rag) && rag != nil {
-		if ra := rag.RetryAfter(); ra != nil && *ra > 0 {
-			return time.Now().Add(*ra).UTC(), true
-		}
-	}
 	return time.Time{}, false
 }
 
@@ -66,6 +63,8 @@ func FormatRetryAfterSuffix(recoverAt time.Time) string {
 	}
 	return fmt.Sprintf("RETRY_AFTER:%s", rec.Format(time.RFC3339))
 }
+
+var retryAfterSuffixPattern = regexp.MustCompile(`RETRY_AFTER:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})`)
 
 type recoveryTimeCarrierError struct {
 	error
@@ -86,12 +85,33 @@ func (e *recoveryTimeCarrierError) EarliestRecoveryTime() (time.Time, bool) {
 	return e.recoverAt, true
 }
 
+// StatusCode keeps the wrapped error's status visible without errors.As.
+func (e *recoveryTimeCarrierError) StatusCode() int {
+	if e == nil {
+		return 0
+	}
+	return statusCodeFromError(e.error)
+}
+
+// SafeResponseHeaders exposes the carried instant as a Retry-After header.
+func (e *recoveryTimeCarrierError) SafeResponseHeaders() http.Header {
+	if e == nil || e.recoverAt.IsZero() {
+		return nil
+	}
+	return safeRetryAfterHeader(time.Until(e.recoverAt))
+}
+
 func (e *recoveryTimeCarrierError) Error() string {
 	if e == nil || e.error == nil {
 		return ""
 	}
 	text := e.error.Error()
-	if !e.recoverAt.IsZero() && !strings.Contains(text, "RETRY_AFTER:") {
+	// The carrier's instant is authoritative, so it replaces any RETRY_AFTER
+	// an upstream or per-credential error already wrote into the text.
+	if !e.recoverAt.IsZero() && strings.Contains(text, "RETRY_AFTER:") {
+		return retryAfterSuffixPattern.ReplaceAllString(text, FormatRetryAfterSuffix(e.recoverAt))
+	}
+	if !e.recoverAt.IsZero() {
 		suffix := FormatRetryAfterSuffix(e.recoverAt)
 		if suffix != "" {
 			trimmed := strings.TrimSpace(text)
@@ -135,4 +155,51 @@ func WithErrorRecoveryTime(err error, recoverAt time.Time) error {
 		return err
 	}
 	return &recoveryTimeCarrierError{error: err, recoverAt: recoverAt.UTC()}
+}
+
+// restampsRecovery reports whether the proxy already stamped a recovery instant
+// inside the cause. The pool deadline wrapped around it is the newer answer, so
+// it replaces that instant and the text agrees with the reset fields and header.
+func (e *poolCooldownTerminalError) restampsRecovery() bool {
+	if e == nil || e.deadline.IsZero() {
+		return false
+	}
+	var carrier *recoveryTimeCarrierError
+	return errors.As(e.cause, &carrier) && carrier != nil
+}
+
+// unstampedCause returns the cause without the fork's recovery carrier, so the
+// error text keeps the upstream message as upstream pins it.
+func (e *poolCooldownTerminalError) unstampedCause() error {
+	if carrier, ok := e.cause.(*recoveryTimeCarrierError); ok && carrier != nil && carrier.error != nil {
+		return carrier.error
+	}
+	return e.cause
+}
+
+// ClientErrorText returns the text to send for err when a response is built from
+// text alone. A pool-cooldown terminal 429 keeps the upstream message verbatim in
+// Error(), so its RETRY_AFTER suffix is added here.
+func ClientErrorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	var pool *poolCooldownTerminalError
+	if errors.As(err, &pool) && pool.restampsRecovery() {
+		return WithErrorRecoveryTime(errors.New(err.Error()), pool.deadline).Error()
+	}
+	return err.Error()
+}
+
+// PoolCooldownUpstreamError returns the upstream error that a pool-cooldown
+// terminal 429 relays, without the fork's recovery carrier text. Upstream pins
+// the Claude body for this case to the upstream message plus its own reset
+// note, so that handler must not add RETRY_AFTER (the Retry-After header still
+// carries the pool's recovery).
+func PoolCooldownUpstreamError(err error) (error, bool) {
+	var pool *poolCooldownTerminalError
+	if !errors.As(err, &pool) || pool == nil || pool.deadline.IsZero() || pool.cause == nil {
+		return nil, false
+	}
+	return pool.unstampedCause(), true
 }

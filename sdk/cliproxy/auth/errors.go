@@ -816,7 +816,11 @@ func (e *poolCooldownTerminalError) Error() string {
 	if e == nil || e.cause == nil {
 		return ""
 	}
-	return rewritePoolCooldownResetBody(e.cause.Error(), e.deadline, time.Now())
+	text := e.cause.Error()
+	if e.restampsRecovery() {
+		text = retryAfterSuffixPattern.ReplaceAllString(e.unstampedCause().Error(), FormatRetryAfterSuffix(e.deadline))
+	}
+	return rewritePoolCooldownResetBody(text, e.deadline, time.Now())
 }
 
 func poolCooldownDeadlineUnixSeconds(deadline time.Time) int64 {
