@@ -441,6 +441,12 @@ func (h *BaseAPIHandler) validateSpeechOnlyModel(modelName string, allowSpeechMo
 			Error:      fmt.Errorf("model %s is only supported on /v1/audio/speech and /v1/tts", routeModelBaseName(baseModel)),
 		}
 	}
+	if strings.EqualFold(routeModelBaseName(baseModel), registry.CodexTranscribeModelID) && !allowSpeechModel {
+		return &interfaces.ErrorMessage{
+			StatusCode: http.StatusBadRequest,
+			Error:      fmt.Errorf("model %s is only supported on /v1/audio/transcriptions", registry.CodexTranscribeModelID),
+		}
+	}
 	return nil
 }
 
