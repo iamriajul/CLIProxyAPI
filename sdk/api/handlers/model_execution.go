@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/usage"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
@@ -239,8 +240,11 @@ func isModelExecutionImageProtocol(protocol string) bool {
 	return strings.EqualFold(strings.TrimSpace(protocol), "openai-image")
 }
 
+// isModelExecutionSpeechProtocol reports the dedicated audio endpoints, the only
+// entry protocols that may use audio-only models.
 func isModelExecutionSpeechProtocol(protocol string) bool {
-	return strings.EqualFold(strings.TrimSpace(protocol), "openai-speech")
+	protocol = strings.TrimSpace(protocol)
+	return strings.EqualFold(protocol, "openai-speech") || strings.EqualFold(protocol, helps.TranscriptionSourceFormat)
 }
 
 func validateModelExecutionProxy(raw string) *interfaces.ErrorMessage {
