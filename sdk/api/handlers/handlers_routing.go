@@ -12,6 +12,7 @@ import (
 
 	. "github.com/router-for-me/CLIProxyAPI/v8/internal/constant"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/interfaces"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	coreexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -324,6 +325,12 @@ func (h *BaseAPIHandler) validateSpeechOnlyModel(modelName string, allowSpeechMo
 		return &interfaces.ErrorMessage{
 			StatusCode: http.StatusBadRequest,
 			Error:      fmt.Errorf("model %s is only supported on /v1/audio/speech and /v1/tts", routeModelBaseName(baseModel)),
+		}
+	}
+	if strings.EqualFold(routeModelBaseName(baseModel), registry.CodexTranscribeModelID) && !allowSpeechModel {
+		return &interfaces.ErrorMessage{
+			StatusCode: http.StatusBadRequest,
+			Error:      fmt.Errorf("model %s is only supported on /v1/audio/transcriptions", registry.CodexTranscribeModelID),
 		}
 	}
 	return nil
