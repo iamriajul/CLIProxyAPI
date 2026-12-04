@@ -24,6 +24,9 @@ const (
 	xaiBuiltinVideo15LiteModelID       = "grok-imagine-video-1.5-lite"
 	xaiBuiltinSpeechModelID            = "grok-tts"
 	xaiBuiltinSpeechVoiceModelID       = "grok-voice-tts-1.0"
+	// CodexTranscribeModelID selects the ChatGPT dictation route on
+	// /v1/audio/transcriptions. The upstream takes no model of its own.
+	CodexTranscribeModelID = "chatgpt-transcribe"
 )
 
 // staticModelsJSON mirrors the top-level structure of models.json.
@@ -156,7 +159,21 @@ func WithCodexBuiltins(models []*ModelInfo) []*ModelInfo {
 		codexBuiltinImage26FlareModelInfo(),
 		codexBuiltinImage26SunburstModelInfo(),
 		codexBuiltinImage26ModelInfo(),
+		codexTranscribeModelInfo(),
 	)
+}
+
+func codexTranscribeModelInfo() *ModelInfo {
+	return &ModelInfo{
+		ID:          CodexTranscribeModelID,
+		Object:      "model",
+		Created:     1796256000, // 2026-12-03
+		OwnedBy:     "openai",
+		Type:        "openai",
+		DisplayName: "ChatGPT Transcribe",
+		Version:     CodexTranscribeModelID,
+		Description: "Speech to text through the ChatGPT dictation route; /v1/audio/transcriptions only.",
+	}
 }
 
 // WithXAIBuiltins injects hard-coded xAI image, video, and speech model definitions
