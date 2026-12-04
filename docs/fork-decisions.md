@@ -462,3 +462,47 @@ go test ./sdk/api/handlers/ -run 'RetryAfter'
 go test ./sdk/api/handlers/claude/ -run 'TestClaudeCooldown|TestWriteClaudeErrorResponse_IncludesRetryAfter|TestClaudeLastCredential429AppendsPoolResetTime'
 go test ./internal/runtime/executor/ -run 'TestXAIExecutorExecuteReturnsTerminalStreamFailures'
 ```
+
+## audio-transcriptions-endpoint
+
+**OpenAI-compatible speech to text (`POST /v1/audio/transcriptions`)**
+
+Clients send a recording as `multipart/form-data` (`file`, `model`) and get
+`{"text": ...}` back from the accounts the proxy already holds. `model` picks
+the route, as on every other endpoint:
+
+- `chatgpt-transcribe` is a built-in Codex model, so it is listed in
+  `/v1/models` only while a ChatGPT sign-in is connected. The Codex executor
+  sends the file alone (the dictation route takes no other field) to
+  `<base>/transcribe`, beside `<base>/codex`, with the sign-in's own access
+  token and account id and the headers it sends on its other direct calls. The
+  answer is read up to 64 KB and mapped to `{"text"}`; `asset_*` fields are
+  dropped. The model is refused on every other route, and hidden from the
+  Codex client's model picker, because it cannot chat.
+- A model an `openai-compatibility` provider lists goes to
+  `<base-url>/audio/transcriptions` with the multipart body unchanged (only a
+  model alias is rewritten), and the upstream JSON is returned as it is.
+
+Both executors answer through the auth manager, so account selection,
+rotation, a 401 refresh, a 429 cooldown with `Retry-After`, and the
+per-account proxy work as for any request of that provider; upstream 5xx
+becomes 502. The handler refuses a missing `file` or `model`, a type outside
+wav, mp3, m4a/mp4, webm and ogg (400), and a file over 25 MB (413) before
+anything leaves. The recording is handled as bytes and never decoded as text,
+which is also why payload rules do not run on this route: its body is the
+client's recording, not a JSON business payload. Request logs, the error-only
+log and the upstream request log record the file's type and size in place of
+the audio, and the transcript's size in place of the text. Usage counts one
+request per account; seconds of audio are not recorded, because the usage
+record has no field for them.
+
+```bash
+grep -q '"/audio/transcriptions", openaiHandlers.AudioTranscriptions' internal/api/server_routes.go
+grep -q 'helps.IsTranscriptionRequest(opts)' internal/runtime/executor/codex_executor_execute.go
+grep -q 'helps.IsTranscriptionRequest(opts)' internal/runtime/executor/openai_compat_executor.go
+grep -q 'codexTranscribeModelInfo()' internal/registry/model_definitions.go
+grep -q 'registry.CodexTranscribeModelID:' internal/client/codex/models/models.go
+grep -q 'helps.TranscriptionSourceFormat' sdk/api/handlers/model_execution.go
+go test ./internal/api/ -run 'TestAudioTranscriptions'
+go test ./internal/runtime/executor/helps/ -run 'TestParseTranscriptionUpload|TestBuildChatGPTTranscribeBody'
+```
