@@ -116,6 +116,14 @@ func (s *Service) Snapshot(ctx context.Context, auth *coreauth.Auth, mode Refres
 		return s.wait(ctx, call, key)
 	} else {
 		defer s.finish(key, call)
+		// A fetch that finished between the cache check above and begin
+		// has already stored its result; reuse it instead of probing again.
+		if mode != RefreshLive {
+			if snapshot, fresh, _ := s.cache.Get(key); fresh {
+				call.snapshot, call.ok = snapshot, true
+				return snapshot, true
+			}
+		}
 		lane := s.lane(auth.Provider)
 		select {
 		case <-ctx.Done():
