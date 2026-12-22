@@ -508,3 +508,25 @@ grep -q 'helps.TranscriptionSourceFormat' sdk/api/handlers/model_execution.go
 go test ./internal/api/ -run 'TestAudioTranscriptions'
 go test ./internal/runtime/executor/helps/ -run 'TestParseTranscriptionUpload|TestBuildChatGPTTranscribeBody'
 ```
+
+## claude-56-backport
+
+**Opus and Sonnet 5.6 use upstream's Claude request handling and catalog.**
+
+While the base is v8.1.35, carry upstream #9248 (0a50e3490), its fix for
+provider-prefixed models (bdf1abd31), and the catalog and native web search
+entries (9f425eddf and 9163c0f07). Preserve adaptive thinking when converting
+forced tool choices to auto on Claude requests, including streams and token
+counts. Keep the configured model ID. Use upstream's replay binding controls
+and opt-in Opus fallback. Remove this temporary decision once a stable tag
+covers all four changes.
+
+```bash
+go test ./internal/runtime/executor/ -run 'TestClaude56|TestClaudeExecutor_(PrefixedClaude56ToolChoicePreservesThinking|CloakedOpus56PairsFallbackAndBetas)'
+go test ./internal/runtime/executor/helps/ -run TestPrepareAntigravityClaudeStructuredOutput_ModelVariants
+go test ./internal/modelconfig/ -run TestResolveModelInfoAnthropicQualifiedClaude
+for family in opus sonnet; do
+  jq -e --arg id "claude-$family-5-6" 'any(.claude[]; .id == $id and .native_capabilities.web_search == true)' internal/registry/models/models.json
+  jq -e --arg id "claude-$family-5.6" '.[$id].adaptive_mode == "adaptive_only"' internal/auth/copilot/compat.json
+done
+```
