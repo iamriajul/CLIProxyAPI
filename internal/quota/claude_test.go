@@ -235,3 +235,15 @@ func TestClaudeFetcherErrors(t *testing.T) {
 		t.Fatalf("empty usage = %+v, want nil", empty)
 	}
 }
+
+func TestClaudeFetchSkipsLongLivedToken(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests++ }))
+	defer server.Close()
+	auth := claudeTestAuth(server)
+	auth.Metadata = map[string]any{coreauth.ClaudeSetupTokenMetadataKey: true}
+	snapshot, err := NewClaudeFetcher().Fetch(context.Background(), FetchRequest{Auth: auth})
+	if snapshot != nil || err != nil || requests != 0 {
+		t.Fatalf("Fetch() = %v, %v after %d requests, want no data, no error and no request", snapshot, err, requests)
+	}
+}

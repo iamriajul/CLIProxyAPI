@@ -215,6 +215,21 @@ func explicitAuthKindLocked(a *Auth) string {
 	return ""
 }
 
+// ClaudeSetupTokenMetadataKey marks a Claude credential made from a long-lived token.
+const ClaudeSetupTokenMetadataKey = "setup_token"
+
+// IsClaudeSetupToken reports a long-lived Claude token. It has no refresh grant, and
+// its scope allows neither the profile nor the usage endpoint.
+func IsClaudeSetupToken(a *Auth) bool {
+	baseauth.MetadataMu.RLock()
+	defer baseauth.MetadataMu.RUnlock()
+	if a == nil || !strings.EqualFold(strings.TrimSpace(a.Provider), "claude") || authMetadataStringLocked(a, "refresh_token") != "" {
+		return false
+	}
+	marked, _ := a.Metadata[ClaudeSetupTokenMetadataKey].(bool)
+	return marked
+}
+
 func normalizeAuthKind(kind string) string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case AuthKindAPIKey, "api_key", "api-key":
