@@ -95,6 +95,11 @@ func OAuthFileIdentity(provider string, metadata map[string]any) (string, string
 	if email, _ := metadata["email"].(string); email != "" {
 		label = email
 	}
+	if coreauth.IsClaudeSetupToken(&coreauth.Auth{Provider: provider, Metadata: metadata}) {
+		if custom := grantString(metadata, "label"); custom != "" {
+			label = custom
+		}
+	}
 	return provider, label
 }
 

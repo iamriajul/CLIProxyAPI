@@ -899,6 +899,13 @@ func (h *Handler) buildAuthFileEntryLocked(auth *coreauth.Auth, quota authFileQu
 			entry["siwc_expires_at"] = expiry.UTC().Format(time.RFC3339)
 		}
 	}
+	if coreauth.IsClaudeSetupToken(auth) {
+		entry["long_lived"] = true
+		entry["supports_quota"] = false
+		if quota.v8 {
+			entry["renewal_state"] = "not_renewable"
+		}
+	}
 	return entry
 }
 

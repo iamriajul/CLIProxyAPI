@@ -583,3 +583,23 @@ go test ./internal/api/handlers/management/ -run 'TestCodexDeviceLogin|TestManua
 go test ./sdk/auth/ -run 'TestBuildAuthRecord'
 go test ./internal/logging/ -run 'TestGinLogrusLoggerRedactsManagementOAuthQueries'
 ```
+
+## claude-long-lived-token
+
+**Long-lived Claude tokens (`claude setup-token`) import as credentials**
+
+Upstream's executor accepts such a token but offers no way to add one. The import
+checks it against the profile endpoint: a valid token is authenticated and then
+refused for its missing `user:profile` scope, which costs no quota. The credential is
+marked `setup_token`, the marker the executor already reads. It has no refresh grant,
+so the refresh loop and forced refresh leave it alone (upstream ran an empty refresh
+and reported the renewal as verified), and the live quota request, which its scope
+cannot make, is skipped.
+
+```bash
+grep -q '"/claude/import", s.mgmt.ImportClaudeToken' internal/api/server_management.go
+grep -q 'IsClaudeSetupToken(auth)' sdk/cliproxy/auth/conductor_refresh.go
+go test ./internal/api/handlers/management/ -run 'TestImportClaudeToken'
+go test ./sdk/cliproxy/auth/ -run 'ClaudeSetupToken'
+go test ./internal/quota/ -run 'TestClaudeFetchSkipsLongLivedToken'
+```
