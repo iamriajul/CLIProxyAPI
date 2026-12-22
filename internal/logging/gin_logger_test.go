@@ -213,7 +213,7 @@ func TestGinLogrusLoggerKeepsMaskedQueryReadable(t *testing.T) {
 	}
 }
 
-func TestGinLogrusLoggerRedactsV8OAuthQueries(t *testing.T) {
+func TestGinLogrusLoggerRedactsManagementOAuthQueries(t *testing.T) {
 	logger := log.StandardLogger()
 	previousHooks := logger.ReplaceHooks(make(log.LevelHooks))
 	previousLevel := logger.GetLevel()
@@ -222,7 +222,8 @@ func TestGinLogrusLoggerRedactsV8OAuthQueries(t *testing.T) {
 	t.Cleanup(func() { logger.ReplaceHooks(previousHooks); logger.SetLevel(previousLevel) })
 	engine := gin.New()
 	engine.Use(GinLogrusLogger())
-	for _, path := range []string{"/v8/management/oauth/callback", "/v8/management/oauth/status", "/v8/management/oauth/session"} {
+	for _, path := range []string{"/v8/management/oauth/callback", "/v8/management/oauth/status", "/v8/management/oauth/session",
+		"/v0/management/oauth-callback", "/v0/management/get-auth-status", "/v0/management/oauth-session"} {
 		engine.GET(path, func(c *gin.Context) { c.Status(http.StatusBadRequest) })
 		hook.Reset()
 		recorder := httptest.NewRecorder()
