@@ -544,3 +544,42 @@ go test ./internal/config -run 'TestCodexVideoLimits|TestCodexAudioRejectionFall
 go test ./sdk/cliproxy/auth -run 'TestCodexAudioRejectionFallback|TestOmitEarlierAudio|ExecuteStream|Bootstrap' -count=1
 go test ./sdk/api/handlers/openai -count=1
 ```
+
+## sign-in-without-localhost
+
+**Codex, Claude and Antigravity sign in without a localhost page, on request**
+
+A person who runs the server on another machine meets a dead localhost page at the
+end of these logins. `flow=device` (Codex) and `flow=oauth-code-manual` (Claude,
+Antigravity) avoid it; without `flow` the default login is unchanged. Requests,
+answers and error codes are in
+[management-api-v8.md](management-api-v8.md#sign-in-without-a-localhost-page).
+
+- **Codex** follows the official CLI's device login. The command line already had it,
+  so it is split into a start and a completion that both hosts call. Upstream #8532
+  proposes the same split and request; take theirs when it lands and keep the outcome
+  codes.
+- **Claude and Antigravity** return to the provider's hosted code page, the address
+  that the official CLIs use without a local browser. Google refuses the device grant
+  for both Antigravity clients.
+- **Antigravity's code page uses the unified Google client, on v8 and on v0.** Official
+  CLI 1.6.3 does so when no local browser can call back (`agy login --no-browser` prints
+  the address). The credential stores `oauth_client`, so refreshes use the same client.
+  Only the default v0 login keeps upstream's older consumer client.
+- The callback file holds the code. It is written only while the session is pending and
+  removed when the session ends, and access logs leave out the query of the v0 session
+  addresses as they do on v8.
+- Error codes exist only on sessions started with `flow`, so older clients read the
+  answers they know.
+- The options are on v8 and on the v0 login URLs, because clients of the other device
+  logins and key imports use both.
+- Sign in with ChatGPT is not offered as a first login: OpenAI accepts only a loopback
+  return address for a dynamically registered client and has no device login for it.
+
+```bash
+grep -q 'requestedOAuthFlow(c, oauthFlowDevice)' internal/api/handlers/management/auth_files_provider_oauth.go
+test "$(grep -c 'requestedOAuthFlow(c, oauthFlowManualCode)' internal/api/handlers/management/auth_files_provider_oauth.go)" = 2
+go test ./internal/api/handlers/management/ -run 'TestCodexDeviceLogin|TestManualCodeLogin|TestOAuthFlow|TestDefaultBrowserFlow|TestFlowsRenew'
+go test ./sdk/auth/ -run 'TestBuildAuthRecord'
+go test ./internal/logging/ -run 'TestGinLogrusLoggerRedactsManagementOAuthQueries'
+```
