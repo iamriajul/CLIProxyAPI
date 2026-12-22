@@ -245,6 +245,79 @@ not mean credential exchange and persistence have completed.
 Import uses `POST /v8/management/oauth/import?provider=vertex`. The `provider`
 query parameter is required; Vertex is currently the supported import provider.
 
+### Sign in without a localhost page
+
+By default, Codex, Claude and Antigravity end at a localhost address, which a browser
+on another machine cannot open. Pass `flow` in the query string or the POST JSON body
+to use another way. Without `flow`, nothing changes.
+
+| Provider | `flow` | What the person does |
+| --- | --- | --- |
+| `codex` | `device` | Opens `url`, enters `user_code` and approves. |
+| `claude`, `antigravity` | `oauth-code-manual` | Opens `url`, approves, copies the code from the provider's page and pastes it into the client. |
+
+An unsupported value returns `400` with `invalid flow`. `proxy_url`, `name` and
+`auth_index` work as in the default flow, and an account that does not match the named
+credential is refused. The v0 login URLs accept `flow` as a query parameter.
+
+```http
+POST /v8/management/oauth/auth-url
+Authorization: Bearer <management-key>
+Content-Type: application/json
+
+{"provider":"codex","flow":"device"}
+```
+
+```json
+{
+  "status": "ok",
+  "url": "https://auth.openai.com/codex/device",
+  "user_code": "ABCD-12345",
+  "state": "<random-state>",
+  "flow": "device",
+  "expires_in": 900
+}
+```
+
+The `oauth-code-manual` answer has the same fields without `user_code`. The server
+waits exactly `expires_in` seconds.
+
+For `oauth-code-manual`, submit the pasted code. Claude shows `code#state`: send it as
+it is, with or without `state`. Antigravity shows a bare code, so `state` is required.
+
+```http
+POST /v8/management/oauth/callback
+Content-Type: application/json
+
+{"state":"<state>","code":"<pasted code>"}
+```
+
+`200` means the code was received. Poll `/oauth/status` for the result, as for every
+login, and cancel with `DELETE /oauth/session`. A login started with `flow` that fails
+reports a stable `error_code` next to the readable `error`:
+
+```json
+{"status":"error","error":"The sign-in was declined.","error_code":"access_denied"}
+```
+
+| `error_code` | Meaning |
+| --- | --- |
+| `expired` | Nobody finished within `expires_in`. |
+| `access_denied` | The person or the provider declined. |
+| `invalid_code` | The provider did not accept the code. Providers answer alike for a mistyped, an expired and an already redeemed code. The callback also answers `400` with this code when `code#state` or `redirect_url` belongs to another login; that login stays open. |
+| `code_already_used` | This login already received a code. Returned by the callback with `409`. |
+| `device_login_not_allowed` | OpenAI said that device code login is turned off. |
+| `account_mismatch` | The account is not the one of the named credential. |
+| `login_failed` | Any other failure, such as an unreachable provider. |
+
+A failure to start a `device` login returns `502` with `error` and `error_code`. When a
+ChatGPT account or workspace has device code login turned off, ChatGPT normally says so
+on its own page only, and the login ends as `expired`. Tell the person beforehand to
+allow it in ChatGPT security settings, or to ask the workspace admin.
+
+Sessions live in memory. After a restart, the status is `unknown or expired state`,
+nothing has been saved, and the login has to be started again.
+
 ### Sign in with ChatGPT (SIWC) binding
 
 SIWC is a second credential partition of an existing Codex credential, not a new

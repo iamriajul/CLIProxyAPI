@@ -26,6 +26,10 @@ const (
 	// requests minted by UnifiedClientID to access consumer/workspace accounts).
 	AccountTrackHeader   = "X-Aicode-Account-Track"
 	AccountTrackConsumer = "consumer"
+
+	// ManualCodeRedirectURI is Google's hosted page that shows the authorization code
+	// to copy. The official CLI uses it when no local browser can call back.
+	ManualCodeRedirectURI = "https://antigravity.google/oauth-callback"
 )
 
 // IsUnifiedOAuthMetadata reports whether credential metadata belongs to a

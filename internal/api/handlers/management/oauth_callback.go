@@ -49,6 +49,11 @@ func (h *Handler) handleOAuthCallback(c *gin.Context, req oauthCallbackRequest) 
 		return
 	}
 
+	if status, refusal := normalizeManualCode(&req); refusal != nil {
+		c.JSON(status, refusal)
+		return
+	}
+
 	state := strings.TrimSpace(req.State)
 	code := strings.TrimSpace(req.Code)
 	errMsg := strings.TrimSpace(req.Error)
@@ -121,6 +126,10 @@ func (h *Handler) handleOAuthCallback(c *gin.Context, req oauthCallbackRequest) 
 	}
 
 	if _, errWrite := WriteOAuthCallbackFileForPendingSession(h.cfg.AuthDir, canonicalProvider, state, code, errMsg); errWrite != nil {
+		if errors.Is(errWrite, errOAuthCodeAlreadyUsed) {
+			c.JSON(http.StatusConflict, oauthCodeUsedPayload())
+			return
+		}
 		if errors.Is(errWrite, errOAuthSessionNotPending) {
 			_, status, okSession := GetOAuthSession(state)
 			if okSession && status != "" {
