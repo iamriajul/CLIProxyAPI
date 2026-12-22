@@ -192,6 +192,7 @@ func (s *Server) registerManagementRoutes() {
 		mgmt.POST("/vertex/import", s.mgmt.ImportVertexCredential)
 		mgmt.POST("/opencode/import", s.mgmt.ImportOpenCodeKey)
 		mgmt.POST("/zai/import", s.mgmt.ImportZaiKey)
+		mgmt.POST("/claude/import", s.mgmt.ImportClaudeToken)
 
 		mgmt.GET("/anthropic-auth-url", s.mgmt.RequestAnthropicToken)
 		mgmt.GET("/codex-auth-url", s.mgmt.RequestCodexToken)
