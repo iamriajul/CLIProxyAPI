@@ -591,7 +591,7 @@ func authDisallowsRefresh(auth *Auth) bool {
 	if IsCodexUseSIWC(auth) {
 		return false
 	}
-	if explicitAuthKind(auth) == AuthKindAPIKey {
+	if explicitAuthKind(auth) == AuthKindAPIKey || IsClaudeSetupToken(auth) {
 		return true
 	}
 	if auth.AuthKind() == AuthKindAPIKey {

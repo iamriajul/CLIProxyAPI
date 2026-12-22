@@ -190,6 +190,7 @@ retain the corresponding business operation's fields.
 | `/credentials/refresh` | POST | Refresh credentials. |
 | `/credentials/verify` | POST | Run an operator-triggered, account-pinned inference verification using an isolated session and minimal 1-token prompt. |
 | `/oauth/import?provider=vertex` | POST | Import a Vertex service account using a multipart `file` upload. |
+| `/oauth/import?provider=claude` | POST | Import a long-lived token made by `claude setup-token`. |
 | `/oauth/auth-url?provider=<provider>` | GET, POST | Start built-in or plugin OAuth (supports `name`/`auth_index` for targeted credential recovery and optional `verify` opt-in). |
 | `/oauth/siwc/bind` | POST | Start SIWC binding to an existing file-backed Codex OAuth credential. |
 | `/oauth/siwc/status` | GET | Read local SIWC credential status (`off`, `valid`, or `invalid`). |
@@ -242,8 +243,8 @@ an explicit provider must match that state. Poll until the status is `ok` or
 `error`; `wait` means the login is still pending. Callback acceptance alone does
 not mean credential exchange and persistence have completed.
 
-Import uses `POST /v8/management/oauth/import?provider=vertex`. The `provider`
-query parameter is required; Vertex is currently the supported import provider.
+Import uses `POST /v8/management/oauth/import?provider=<provider>`. The `provider`
+query parameter is required; `vertex` and `claude` are supported.
 
 ### Sign in without a localhost page
 
@@ -317,6 +318,52 @@ allow it in ChatGPT security settings, or to ask the workspace admin.
 
 Sessions live in memory. After a restart, the status is `unknown or expired state`,
 nothing has been saved, and the login has to be started again.
+
+### Claude long-lived tokens
+
+`claude setup-token` prints a token that is valid for one year. Import it with:
+
+```http
+POST /v8/management/oauth/import?provider=claude
+Authorization: Bearer <management-key>
+Content-Type: application/json
+
+{"token":"sk-ant-oat01-...","label":"Work"}
+```
+
+Optional fields are `expires_at`, a future RFC3339 time, and `proxy_url`, which is used
+for the check and saved with the credential. The token does not say when it ends, so
+the end is stored only when `expires_at` is given. `POST /v0/management/claude/import`
+is the same operation.
+
+```json
+{
+  "status": "ok",
+  "file": "claude-setup-token-0123456789abcdef.json",
+  "auth_file": "<path>",
+  "label": "Work",
+  "long_lived": true
+}
+```
+
+The token is checked with Anthropic before it is saved, without using quota, and is
+never returned. Failures carry `error` and `error_code`:
+
+| Status | `error_code` | Meaning |
+| --- | --- | --- |
+| `400` | `wrong_token_kind` | An API key, a refresh token, or the short-lived token of an ordinary login. |
+| `400` | `expired` | The token has ended. |
+| `400` | `token_rejected` | Anthropic does not accept the token, or its organization does not allow it. |
+| `409` | `token_already_added` | A credential with this token exists; `file` names it. Nothing is changed. |
+| `502` | `provider_unavailable` | The check could not be made. Try again. |
+
+Two different tokens of one account cannot be recognized as such, because the token may
+not read its account. Use `label` to tell them apart.
+
+The credential is never refreshed. `GET /credentials` lists it with `long_lived: true`,
+`supports_quota: false` and `renewal_state: "not_renewable"`. The token may read neither
+usage nor profile, so show quota as unavailable instead of as an error. The live quota
+request is skipped, and quota windows still come from the headers of answered requests.
 
 ### Sign in with ChatGPT (SIWC) binding
 
@@ -404,7 +451,7 @@ For Codex entries, `GET /credentials` includes these non-secret summary fields:
 | `access_token_expires_at` | optional RFC3339 string | Active access token expiration deadline, when available. |
 | `next_refresh_after` | optional RFC3339 string | Next scheduled automatic refresh check, when in the future. |
 | `requires_sign_in` | boolean | Automatic renewal failed with a terminal grant rejection and independent sign-in is required. |
-| `renewal_state` | string | Renewal lifecycle state: `sign_in_required`, `expired_sign_in_required`, `retry_scheduled`, `awaiting_first_renewal`, or `renewal_verified`. |
+| `renewal_state` | string | Renewal lifecycle state: `sign_in_required`, `expired_sign_in_required`, `retry_scheduled`, `awaiting_first_renewal`, `renewal_verified`, or `not_renewable` for a long-lived Claude token. |
 | `recovery_stage` | string | Post-login runtime adoption and verification stage: `sign_in_required`, `quota_blocked`, `loaded`, `inference_verified`, or `renewal_verified`. |
 | `adopted` | boolean | Whether the current credential version is loaded in the running auth manager. |
 | `inference_verified` | boolean | Whether the current credential version has completed an inference response. |
