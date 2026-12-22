@@ -274,6 +274,10 @@ func (h *Handler) StartOAuthV8(c *gin.Context) {
 				}
 			}
 
+			if rawFlow, exists := bodyMap["flow"]; exists && rawFlow != nil {
+				c.Set(oauthSessionFlowContextKey, strings.TrimSpace(fmt.Sprint(rawFlow)))
+			}
+
 			if rawVerify, exists := bodyMap["verify"]; exists && rawVerify != nil {
 				switch v := rawVerify.(type) {
 				case bool:

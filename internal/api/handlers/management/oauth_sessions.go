@@ -57,6 +57,9 @@ type oauthSession struct {
 	ProxyURL        string
 	Metadata        map[string]any
 	SIWC            *siwcBindSession
+	Flow            string
+	ErrorCode       string
+	CodeReceived    bool
 	Target          *oauthRecoveryTarget
 	AuthID          string
 	SavedGrantHash  string
@@ -752,11 +755,7 @@ func WriteOAuthCallbackFileForPendingSession(authDir, provider, state, code, err
 	if err != nil {
 		return "", err
 	}
-	if session, ok := oauthSessions.Get(state); ok && session.SIWC != nil {
-		return "", ErrSIWCCallbackRequiresV8
-	}
-	if !IsOAuthSessionPending(state, canonicalProvider) {
-		return "", errOAuthSessionNotPending
-	}
-	return writeOAuthCallbackFile(authDir, canonicalProvider, state, code, errorMessage)
+	return oauthSessions.deliverCallback(state, canonicalProvider, func() (string, error) {
+		return writeOAuthCallbackFile(authDir, canonicalProvider, state, code, errorMessage)
+	})
 }
