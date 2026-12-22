@@ -11,6 +11,7 @@ import (
 
 	"github.com/MoeForge/moego/json"
 	"github.com/MoeForge/moego/regexp"
+	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
 // Claude OAuth quota endpoints and headers, mirroring the CPAMC management UI
@@ -43,6 +44,10 @@ func (*ClaudeFetcher) Fetch(ctx context.Context, req FetchRequest) (*Snapshot, e
 	token := BearerToken(req.Auth)
 	if token == "" {
 		return nil, errors.New("claude quota fetch: missing access token")
+	}
+	// A long-lived token may not read usage. The passive windows still apply.
+	if coreauth.IsClaudeSetupToken(req.Auth) {
+		return nil, nil
 	}
 	client := req.Client // nil-safe: DoJSON falls back to http.DefaultClient.
 	base := claudeBaseURL(req)
