@@ -117,6 +117,11 @@ func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 	ctx := context.Background()
 	ctx = PopulateAuthContext(ctx, c)
 
+	flow, okFlow := requestedOAuthFlow(c, oauthFlowManualCode)
+	if !okFlow {
+		return
+	}
+
 	fmt.Println("Initializing Claude authentication...")
 
 	// Generate PKCE codes
@@ -139,6 +144,14 @@ func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 	cfg := h.oauthConfigWithProxy(sessionProxyURL)
 	// Initialize Claude auth service
 	anthropicAuth := newClaudeOAuthService(cfg, sessionProxyURL)
+	if flow == oauthFlowManualCode {
+		manual, ok := anthropicAuth.(interface{ UseManualCodeRedirect() })
+		if !ok {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate authorization url"})
+			return
+		}
+		manual.UseManualCodeRedirect()
+	}
 
 	// Generate authorization URL (then override redirect_uri to reuse server port)
 	authURL, state, err := anthropicAuth.GenerateAuthURL(state, pkceCodes)
@@ -150,9 +163,12 @@ func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 
 	RegisterOAuthSessionWithProxy(state, "anthropic", sessionProxyURL)
 	respPayload := gin.H{"status": "ok", "url": authURL, "state": state}
+	if flow != "" {
+		beginOAuthFlow(state, flow, oauthCallbackWait(flow), respPayload)
+	}
 	bindOAuthSessionTarget(c, state, respPayload)
 
-	isWebUI := isWebUIRequest(c)
+	isWebUI := flow == "" && isWebUIRequest(c)
 	var forwarder *callbackForwarder
 	if isWebUI {
 		targetURL, errTarget := h.managementCallbackURL("/anthropic/callback")
@@ -176,6 +192,7 @@ func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 
 		// Helper: wait for callback file
 		waitFile := filepath.Join(cfg.AuthDir, fmt.Sprintf(".oauth-anthropic-%s.oauth", state))
+		defer func() { _ = os.Remove(waitFile) }()
 		waitForFile := func(path string, timeout time.Duration) (map[string]string, error) {
 			deadline := time.Now().Add(timeout)
 			for {
@@ -183,7 +200,7 @@ func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 					return nil, errOAuthSessionNotPending
 				}
 				if time.Now().After(deadline) {
-					SetOAuthSessionError(state, "Timeout waiting for OAuth callback")
+					failOAuthSession(state, oauthErrExpired, "Timeout waiting for OAuth callback")
 					return nil, fmt.Errorf("timeout waiting for OAuth callback")
 				}
 				data, errRead := os.ReadFile(path)
@@ -198,8 +215,7 @@ func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 		}
 
 		fmt.Println("Waiting for authentication callback...")
-		// Wait up to 5 minutes
-		resultMap, errWait := waitForFile(waitFile, 5*time.Minute)
+		resultMap, errWait := waitForFile(waitFile, oauthCallbackWait(flow))
 		if errWait != nil {
 			if errors.Is(errWait, errOAuthSessionNotPending) {
 				return
@@ -211,7 +227,7 @@ func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 		if errStr := resultMap["error"]; errStr != "" {
 			oauthErr := claude.NewOAuthError(errStr, "", http.StatusBadRequest)
 			log.Error(claude.GetUserFriendlyMessage(oauthErr))
-			SetOAuthSessionError(state, "Bad request")
+			failOAuthSession(state, oauthCallbackErrorCode(errStr), "Bad request")
 			return
 		}
 		if resultMap["state"] != state {
@@ -230,7 +246,7 @@ func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 		if errExchange != nil {
 			authErr := claude.NewAuthenticationError(claude.ErrCodeExchangeFailed, errExchange)
 			log.Errorf("Failed to exchange authorization code for tokens: %s", redactSessionProxyInString(authErr.Error(), sessionProxyURL))
-			SetOAuthSessionError(state, "Failed to exchange authorization code for tokens")
+			failOAuthSession(state, oauthExchangeErrorCode(errExchange), "Failed to exchange authorization code for tokens")
 			return
 		}
 
@@ -281,6 +297,15 @@ func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 func (h *Handler) RequestCodexToken(c *gin.Context) {
 	ctx := context.Background()
 	ctx = PopulateAuthContext(ctx, c)
+
+	flow, okFlow := requestedOAuthFlow(c, oauthFlowDevice)
+	if !okFlow {
+		return
+	}
+	if flow == oauthFlowDevice {
+		h.requestCodexDeviceToken(c)
+		return
+	}
 
 	fmt.Println("Initializing Codex authentication...")
 
@@ -575,12 +600,12 @@ func (h *Handler) commitAndCompleteBuiltinOAuthSession(ctx context.Context, stat
 	if isTargeted {
 		if strings.TrimSpace(target.Provider) != "" && strings.TrimSpace(record.Provider) != "" &&
 			!h.oauthTargetProviderMatches(target.Provider, record.Provider) {
-			SetOAuthSessionError(state, "Authenticated account does not match target credential")
+			failOAuthSession(state, oauthErrAccountMismatch, "Authenticated account does not match target credential")
 			log.Warnf("%s OAuth recovery rejected for %s: provider %s does not match target provider %s", record.Provider, target.AuthID, record.Provider, target.Provider)
 			return "", false
 		}
 		if !applyOAuthRecoveryTargetToRecord(target, record) {
-			SetOAuthSessionError(state, "Authenticated account does not match target credential")
+			failOAuthSession(state, oauthErrAccountMismatch, "Authenticated account does not match target credential")
 			log.Warnf("%s OAuth recovery rejected for %s: authenticated account does not match target credential", record.Provider, target.AuthID)
 			return "", false
 		}
@@ -771,6 +796,11 @@ func (h *Handler) requestAntigravityToken(c *gin.Context, v8Login bool) {
 	ctx := context.Background()
 	ctx = PopulateAuthContext(ctx, c)
 
+	flow, okFlow := requestedOAuthFlow(c, oauthFlowManualCode)
+	if !okFlow {
+		return
+	}
+
 	fmt.Println("Initializing Antigravity authentication...")
 
 	sessionProxyURL := oauthSessionProxyURLFromContext(c)
@@ -791,7 +821,8 @@ func (h *Handler) requestAntigravityToken(c *gin.Context, v8Login bool) {
 		supportsPKCE    bool
 		pkceCodes       *antigravity.PKCECodes
 	)
-	if v8Login {
+	// The official CLI signs in with the unified client on its hosted code page too.
+	if v8Login || flow == oauthFlowManualCode {
 		unifiedSvc, supportsUnified = authSvc.(antigravityUnifiedPKCEOAuthService)
 		pkceSvc, supportsPKCE = authSvc.(antigravityPKCEOAuthService)
 		if supportsUnified || supportsPKCE {
@@ -806,6 +837,9 @@ func (h *Handler) requestAntigravityToken(c *gin.Context, v8Login bool) {
 	}
 
 	redirectURI := fmt.Sprintf("http://localhost:%d/oauth-callback", antigravity.CallbackPort)
+	if flow == oauthFlowManualCode {
+		redirectURI = antigravity.ManualCodeRedirectURI
+	}
 	var authURL string
 	switch {
 	case supportsUnified:
@@ -818,9 +852,12 @@ func (h *Handler) requestAntigravityToken(c *gin.Context, v8Login bool) {
 
 	RegisterOAuthSessionWithProxy(state, "antigravity", sessionProxyURL)
 	respPayload := gin.H{"status": "ok", "url": authURL, "state": state}
+	if flow != "" {
+		beginOAuthFlow(state, flow, oauthCallbackWait(flow), respPayload)
+	}
 	bindOAuthSessionTarget(c, state, respPayload)
 
-	isWebUI := isWebUIRequest(c)
+	isWebUI := flow == "" && isWebUIRequest(c)
 	var forwarder *callbackForwarder
 	if isWebUI {
 		targetURL, errTarget := h.managementCallbackURL("/antigravity/callback")
@@ -849,14 +886,12 @@ func (h *Handler) requestAntigravityToken(c *gin.Context, v8Login bool) {
 		}
 
 		waitFile := filepath.Join(cfg.AuthDir, fmt.Sprintf(".oauth-antigravity-%s.oauth", state))
-		if v8Login {
-			defer func() {
-				if errRemove := os.Remove(waitFile); errRemove != nil && !errors.Is(errRemove, os.ErrNotExist) {
-					log.Warn("Failed to clean up Antigravity OAuth callback file")
-				}
-			}()
-		}
-		deadline := time.Now().Add(5 * time.Minute)
+		defer func() {
+			if errRemove := os.Remove(waitFile); errRemove != nil && !errors.Is(errRemove, os.ErrNotExist) {
+				log.Warn("Failed to clean up Antigravity OAuth callback file")
+			}
+		}()
+		deadline := time.Now().Add(oauthCallbackWait(flow))
 		var authCode string
 		for {
 			if !IsOAuthSessionPending(state, "antigravity") {
@@ -864,7 +899,7 @@ func (h *Handler) requestAntigravityToken(c *gin.Context, v8Login bool) {
 			}
 			if time.Now().After(deadline) {
 				log.Error("oauth flow timed out")
-				SetOAuthSessionError(state, "OAuth flow timed out")
+				failOAuthSession(state, oauthErrExpired, "OAuth flow timed out")
 				return
 			}
 			if data, errReadFile := os.ReadFile(waitFile); errReadFile == nil {
@@ -875,7 +910,7 @@ func (h *Handler) requestAntigravityToken(c *gin.Context, v8Login bool) {
 					if !v8Login {
 						log.Errorf("Authentication failed: %s", errStr)
 					}
-					SetOAuthSessionError(state, "Authentication failed")
+					failOAuthSession(state, oauthCallbackErrorCode(errStr), "Authentication failed")
 					return
 				}
 				if payloadState := strings.TrimSpace(payload["state"]); payloadState != "" && payloadState != state {
@@ -914,7 +949,7 @@ func (h *Handler) requestAntigravityToken(c *gin.Context, v8Login bool) {
 			if !v8Login {
 				log.Errorf("Failed to exchange token: %s", redactSessionProxyInString(errToken.Error(), sessionProxyURL))
 			}
-			SetOAuthSessionError(state, "Failed to exchange token")
+			failOAuthSession(state, oauthExchangeErrorCode(errToken), "Failed to exchange token")
 			return
 		}
 
@@ -969,6 +1004,9 @@ func (h *Handler) requestAntigravityToken(c *gin.Context, v8Login bool) {
 			"expires_in":    tokenResp.ExpiresIn,
 			"timestamp":     now.UnixMilli(),
 			"expired":       now.Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339),
+		}
+		if tokenResp.OAuthClient != "" {
+			metadata[antigravity.OAuthClientMetadataKey] = tokenResp.OAuthClient
 		}
 		if email != "" {
 			metadata["email"] = email
@@ -1473,7 +1511,7 @@ func (h *Handler) GetAuthStatus(c *gin.Context) {
 		return
 	}
 	if session.Status != "" {
-		c.JSON(http.StatusOK, gin.H{"status": "error", "error": session.Status})
+		c.JSON(http.StatusOK, oauthSessionErrorPayload(session, session.Status))
 		return
 	}
 	if session.Committing || session.SIWCCommitting {
