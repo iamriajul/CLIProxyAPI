@@ -120,6 +120,10 @@ func TestReadBoundsAndRefusals(t *testing.T) {
 	if _, err, _ := run(base, `{"isError":true,"content":[{"type":"text","text":"secret detail"}]}`); !refused(err) || strings.Contains(err.Error(), "secret") {
 		t.Fatalf("tool error: %v", err)
 	}
+	huge := `{"content":[{"type":"audio","mimeType":"audio/wav","data":"` + strings.Repeat("A", maxMCPResponseBytes) + `"}]}`
+	if _, err, _ := run(base, huge); !refused(err) {
+		t.Fatalf("a response above the transport limit must be refused, not fatal: %.200v", err)
+	}
 	if _, err, _ := run(base, `{"content":[]}`); !refused(err) {
 		t.Fatalf("empty window: %v", err)
 	}
@@ -273,7 +277,7 @@ func TestVideoRefusedWindowCanBeCorrected(t *testing.T) {
 		case 1: // 60 frames: refused locally, without an upstream read
 			return callFor(`{"start":0,"end":6,"fps":10}`), nil
 		case 2:
-			if !strings.Contains(body.Get("input.2.output").String(), "more than 12 frames") {
+			if !strings.Contains(body.Get("input.2.output").String(), "more than 12 frames") || body.Get("tool_choice.name").String() != "video_read" {
 				t.Fatal(body.Raw)
 			}
 			return callFor(`{"start":9,"end":10,"fps":1}`), nil

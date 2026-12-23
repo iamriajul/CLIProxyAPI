@@ -105,7 +105,7 @@ func TestClientResponseRestore(t *testing.T) {
 	assertJSONEqual(t, "announced item", added.Get("item").Raw, `{"id":"fc_1","type":"video_read_call","status":"in_progress","call_id":"c1","execution":"client"}`)
 
 	for _, root := range []string{"response", ""} {
-		body := `{"output":[` + read + `,` + meta + `,` + mine + `],"tools":[{"type":"function","name":"mine"},` + clientReadDefinition + `,` + clientMetadataDefinition + `]}`
+		body := `{"tool_choice":{"type":"function","name":"` + clientReadTool + `"},"output":[` + read + `,` + meta + `,` + mine + `],"tools":[{"type":"function","name":"mine"},` + clientReadDefinition + `,` + clientMetadataDefinition + `]}`
 		if root != "" {
 			body = `{"type":"response.completed","response":` + body + `}`
 		}
@@ -114,6 +114,7 @@ func TestClientResponseRestore(t *testing.T) {
 			got = got.Get(root)
 		}
 		assertJSONEqual(t, "output", got.Get("output").Raw, `[`+wantRead+`,`+wantMeta+`,`+mine+`]`)
+		assertJSONEqual(t, "tool_choice", got.Get("tool_choice").Raw, `{"type":"video_read"}`)
 		assertJSONEqual(t, "tools", got.Get("tools").Raw, `[{"type":"function","name":"mine"},`+nativeClientTool+`]`)
 	}
 	own := `{"item":` + mine + `}`

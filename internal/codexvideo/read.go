@@ -1,6 +1,7 @@
 package codexvideo
 
 import (
+	"bufio"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -16,6 +17,8 @@ import (
 
 // maxReadPages bounds how many cursor pages one read may follow.
 const maxReadPages = 16
+
+const tooMuchMedia = "The media for this window exceeds the size limit. Read a shorter window or a lower frame rate."
 
 // ReadRequest is one window of video_view.
 type ReadRequest struct {
@@ -101,6 +104,9 @@ func (r Remote) Read(ctx context.Context, ref string, req ReadRequest) (Media, e
 			}
 		}
 		result, err := session.request(ctx, call.Bytes(), strconv.Itoa(page))
+		if errors.Is(err, errResponseTooLarge) || errors.Is(err, bufio.ErrTooLong) {
+			return Media{Source: media.Source}, windowError{tooMuchMedia}
+		}
 		if err != nil {
 			return media, err
 		}
@@ -109,7 +115,7 @@ func (r Remote) Read(ctx context.Context, ref string, req ReadRequest) (Media, e
 			return media, err
 		}
 		if size += added; size > req.MaxBytes {
-			return Media{Source: media.Source}, windowError{"The media for this window exceeds the size limit. Read a shorter window or a lower frame rate."}
+			return Media{Source: media.Source}, windowError{tooMuchMedia}
 		}
 		if next == "" {
 			break

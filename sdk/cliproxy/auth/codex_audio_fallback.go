@@ -17,18 +17,37 @@ const codexAudioOmitted = "[Audio omitted: the upstream refused audio input. Its
 
 type codexAudioFallbackKey struct{}
 
+// codexStreamRefusal carries a refusal that ExecuteStream delivers as the only
+// chunk of a stream instead of returning it.
+type codexStreamRefusal struct{ err error }
+
+func noteCodexStreamRefusal(ctx context.Context, err error) {
+	if refusal, ok := ctx.Value(codexAudioFallbackKey{}).(*codexStreamRefusal); ok {
+		refusal.err = err
+	}
+}
+
 // withCodexAudioFallback runs an execution and, when every eligible Codex
 // credential refused audio input, repeats it once without the audio of earlier
 // turns. Otherwise one refused clip would fail every later turn of the thread.
-func withCodexAudioFallback[T any](ctx context.Context, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, run func(context.Context, cliproxyexecutor.Request, cliproxyexecutor.Options) (T, error)) (T, error) {
-	ctx = context.WithValue(ctx, codexAudioFallbackKey{}, true)
+func withCodexAudioFallback[T any](ctx context.Context, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, run func(context.Context, cliproxyexecutor.Request, cliproxyexecutor.Options) (T, error), discard func(T)) (T, error) {
+	refusal := &codexStreamRefusal{}
+	ctx = context.WithValue(ctx, codexAudioFallbackKey{}, refusal)
 	result, err := run(ctx, req, opts)
-	if err == nil || ctx.Err() != nil || !codexvideo.AudioRejected(err) {
+	inStream := err == nil && refusal.err != nil
+	cause := err
+	if inStream {
+		cause = refusal.err
+	}
+	if cause == nil || ctx.Err() != nil || !codexvideo.AudioRejected(cause) {
 		return result, err
 	}
 	payload, changed := omitEarlierAudio(req.Payload)
 	if !changed {
 		return result, err
+	}
+	if inStream && discard != nil {
+		discard(result)
 	}
 	req.Payload = payload
 	if len(opts.OriginalRequest) > 0 {
@@ -47,8 +66,10 @@ func (m *Manager) codexAudioFallbackEnabled(ctx context.Context, providers []str
 }
 
 // omitEarlierAudio replaces the audio of all but the newest input with a note.
-// The newest input is the last user message, or the trailing tool outputs.
-// Dropping audio there would answer a question the model never heard.
+// The newest input is the last user message or the last group of tool outputs,
+// with any developer messages after it. Dropping audio there would answer a
+// question the model never heard. Protecting everything since the last model
+// output instead would keep a refused clip for ever: a refused turn has none.
 func omitEarlierAudio(body []byte) ([]byte, bool) {
 	doc := ojson.NewDoc(body)
 	const audio = "input_audio"
@@ -58,6 +79,9 @@ func omitEarlierAudio(body []byte) ([]byte, bool) {
 	}
 	items := doc.Get(list).Array()
 	newest := len(items) - 1
+	for newest > 0 && (items[newest].Get("role").String() == "developer" || items[newest].Get("role").String() == "system") {
+		newest--
+	}
 	for newest > 0 && isToolOutput(items[newest]) && isToolOutput(items[newest-1]) {
 		newest--
 	}

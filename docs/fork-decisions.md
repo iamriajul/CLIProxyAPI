@@ -526,6 +526,9 @@ Covers upstream issues #9161, #9142 and #9170, all open when this was written
   limits from `multimedia.codex-video-limits`, and report `coverage`. `Remote`
   gained `Read` beside upstream's `View`, whose signature its tests pin; `Run`
   uses `Read` when the viewer has it.
+- The WebSocket transcript helpers in `sdk/api/handlers/openai` list the native
+  video call and output types beside `function_call`. A new switch on tool call
+  types there needs them too.
 - `upstream.codex.audio-rejection-fallback` is opt-in because it changes what
   the model sees.
 
@@ -534,9 +537,10 @@ WAV audio are accepted both inside a `function_call_output` and in a user
 message after it.
 
 ```bash
-go test ./internal/codexvideo -run 'Client|Read|VideoAudio|VideoSurvives|VideoRefused|VideoConfigured|Stream' -count=1
+go test ./internal/codexvideo -count=1
 go test ./internal/runtime/executor -run 'TestCodexClientVideoRead|TestCodexVideoAudioFollowsTheCatalog' -count=1
 go test ./internal/api -run TestVideoStreamingAndClientExecution -count=1
 go test ./internal/config -run 'TestCodexVideoLimits|TestCodexAudioRejectionFallbackPath' -count=1
-go test ./sdk/cliproxy/auth -run 'TestCodexAudioRejectionFallback|TestOmitEarlierAudio' -count=1
+go test ./sdk/cliproxy/auth -run 'TestCodexAudioRejectionFallback|TestOmitEarlierAudio|ExecuteStream|Bootstrap' -count=1
+go test ./sdk/api/handlers/openai -count=1
 ```

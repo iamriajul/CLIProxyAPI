@@ -23,7 +23,8 @@ func (deafError) StatusCode() int { return http.StatusBadRequest }
 // deafExecutor refuses any audio, like an account without the capability.
 type deafExecutor struct {
 	issue7725UnauthorizedExecutor
-	bodies []string
+	bodies   []string
+	inStream bool // refuse with the first chunk, like the WebSocket executor
 }
 
 func (e *deafExecutor) attempt(req core.Request) error {
@@ -39,10 +40,15 @@ func (e *deafExecutor) Execute(_ context.Context, _ *Auth, req core.Request, _ c
 }
 
 func (e *deafExecutor) ExecuteStream(_ context.Context, _ *Auth, req core.Request, _ core.Options) (*core.StreamResult, error) {
-	if err := e.attempt(req); err != nil {
-		return nil, err
-	}
 	chunks := make(chan core.StreamChunk, 1)
+	if err := e.attempt(req); err != nil {
+		if !e.inStream {
+			return nil, err
+		}
+		chunks <- core.StreamChunk{Err: err}
+		close(chunks)
+		return &core.StreamResult{Chunks: chunks}, nil
+	}
 	chunks <- core.StreamChunk{Payload: []byte("data: {}")}
 	close(chunks)
 	return &core.StreamResult{Chunks: chunks}, nil
@@ -99,6 +105,41 @@ func TestCodexAudioRejectionFallback(t *testing.T) {
 	}
 }
 
+// With a "continue" rule the conductor tries every account and then delivers
+// an in-stream refusal as a stream, not as an error.
+func TestCodexAudioRejectionFallbackAfterEveryAccount(t *testing.T) {
+	const model = "audio-fallback-pool"
+	for _, inStream := range []bool{false, true} {
+		m := NewManager(nil, nil, nil)
+		m.SetConfig(&config.Config{
+			Codex:                    config.CodexConfig{AudioRejectionFallback: true},
+			OAuthRequestScopedErrors: map[string][]config.RequestScopedErrorRule{"codex": {{Status: 400, Match: []string{"Audio input is not supported"}, Action: "continue"}}},
+		})
+		e := &deafExecutor{inStream: inStream}
+		m.RegisterExecutor(e)
+		for _, id := range []string{"audio-pool-a", "audio-pool-b"} {
+			registry.GetGlobalRegistry().RegisterClient(id, "codex", []*registry.ModelInfo{{ID: model}})
+			t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(id) })
+			if _, err := m.Register(t.Context(), &Auth{ID: id, Provider: "codex", Status: StatusActive, Metadata: map[string]any{"access_token": id}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		body := []byte(`{"model":"` + model + `","input":[` + heardTurn + `,` + textTurn + `]}`)
+		result, err := m.ExecuteStream(t.Context(), []string{"codex"}, core.Request{Model: model, Payload: body}, core.Options{OriginalRequest: body, Stream: true})
+		if err != nil {
+			t.Fatalf("inStream=%v: %v", inStream, err)
+		}
+		for chunk := range result.Chunks {
+			if chunk.Err != nil {
+				t.Fatalf("inStream=%v: %v", inStream, chunk.Err)
+			}
+		}
+		if len(e.bodies) != 3 {
+			t.Fatalf("inStream=%v: attempts = %d, want both accounts and one retry", inStream, len(e.bodies))
+		}
+	}
+}
+
 // Clients that decode their own video replay its sound in native items.
 func TestOmitEarlierAudioCoversClientVideoReads(t *testing.T) {
 	read := func(output string) string {
@@ -129,6 +170,7 @@ func TestOmitEarlierAudioKeepsTheNewestInput(t *testing.T) {
 		"parallel tool outputs are one input": {`{"input":[{"role":"user","content":[` + clip + `]},{"type":"function_call_output","output":[` + clip + `]},{"type":"function_call_output","output":"text"}]}`, true, 1},
 		"a new user message supersedes":       {`{"input":[{"role":"user","content":[` + clip + `]},{"role":"user","content":"never mind"}]}`, true, 0},
 		"chat messages":                       {`{"messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"YQ==","format":"wav"}}]},{"role":"assistant","content":"hi"},{"role":"user","content":"more"}]}`, true, 0},
+		"a developer note keeps the newest":   {`{"input":[{"role":"user","content":[` + clip + `]},{"type":"message","role":"developer","content":"context"}]}`, false, 1},
 		"only the newest":                     {`{"input":[{"role":"user","content":[` + clip + `]}]}`, false, 1},
 	} {
 		got, changed := omitEarlierAudio([]byte(tc.body))

@@ -475,7 +475,7 @@ func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxye
 	if m.codexAudioFallbackEnabled(ctx, providers) {
 		return withCodexAudioFallback(ctx, req, opts, func(ctx context.Context, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
 			return m.Execute(ctx, providers, req, opts)
-		})
+		}, nil)
 	}
 	scope := m.beginInFlight("")
 	defer func() { scope.end() }()
@@ -775,6 +775,9 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 	if m.codexAudioFallbackEnabled(ctx, providers) {
 		return withCodexAudioFallback(ctx, req, opts, func(ctx context.Context, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (*cliproxyexecutor.StreamResult, error) {
 			return m.ExecuteStream(ctx, providers, req, opts)
+		}, func(refused *cliproxyexecutor.StreamResult) {
+			for range refused.Chunks { // holds only the error; draining ends its in-flight scope
+			}
 		})
 	}
 	scope := m.beginInFlight("")
@@ -1059,6 +1062,7 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 				continuitySession.terminalErr = lastErr
 				streamErr = markContinuityTerminatedError(streamErr)
 			}
+			noteCodexStreamRefusal(ctx, streamErr)
 			return streamErrorResult(bootstrapErr.Headers(), streamErr), nil
 		}
 		if continuitySession.terminated {

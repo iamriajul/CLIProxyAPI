@@ -362,6 +362,9 @@ func Run(ctx context.Context, body []byte, v Viewer, infer func([]byte, *Turn) (
 				return nil, err
 			}
 		}
+		if len(reads) == 0 && round < limits.MaxReads-1 {
+			continue // tool_choice still forces a read until one succeeds
+		}
 		choice := "auto"
 		if round == limits.MaxReads-1 {
 			choice = "none"

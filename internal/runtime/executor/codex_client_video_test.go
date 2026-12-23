@@ -152,6 +152,22 @@ func TestCodexClientVideoRead(t *testing.T) {
 	}
 }
 
+func TestCodexClientVideoReadInCompaction(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), "video_read_call") {
+			t.Errorf("native items sent to compaction: %s", body)
+		}
+		_, _ = io.WriteString(w, `{"id":"c","object":"response.compaction","output":[{"type":"function_call","name":"cliproxy_video_metadata","call_id":"c1","arguments":"{\"video_id\":\"v\"}"}]}`)
+	}))
+	t.Cleanup(server.Close)
+	req := core.Request{Model: "gpt-6.3-astra", Payload: []byte(clientVideoRequest)}
+	resp, err := NewCodexExecutor(&config.Config{}).Execute(t.Context(), codexOAuthTestAuth(server.URL), req, core.Options{SourceFormat: translator.FormatOpenAIResponse, OriginalRequest: req.Payload, Alt: "responses/compact"})
+	if err != nil || ojson.GetBytes(resp.Payload, "output.0.type").String() != "video_metadata_call" {
+		t.Fatalf("err=%v payload=%s", err, resp.Payload)
+	}
+}
+
 // User payload rules are the last word, so they must see the bridged request.
 func TestCodexClientVideoReadPrecedesPayloadRules(t *testing.T) {
 	server, bodies := clientVideoUpstream(t)
