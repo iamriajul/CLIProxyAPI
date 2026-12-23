@@ -65,6 +65,17 @@ func TestReadFollowsPagesAndKeepsTimes(t *testing.T) {
 	}
 }
 
+func TestReadKeepsARepeatedClipOnce(t *testing.T) {
+	page := func(next, data string) string {
+		return `{"content":[{"type":"text","text":"{\"next_cursor\":\"` + next + `\"}"},{"type":"audio","mimeType":"audio/wav","data":"` + data + `"}]}`
+	}
+	transport, _ := viewPages(t, page("2", "YQ=="), page("3", "YQ=="), page("", "Yg=="))
+	got, err := newRemote(transport).Read(t.Context(), "sediment://file_abc", ReadRequest{End: 3, FPS: 1, Resolution: 360, Audio: true, MaxBytes: 8})
+	if err != nil || strings.Join(got.Audio, " ") != "data:audio/wav;base64,YQ== data:audio/wav;base64,Yg==" {
+		t.Fatalf("audio=%v err=%v", got.Audio, err)
+	}
+}
+
 func TestReadReportsWhatIsMissing(t *testing.T) {
 	header := func(fields string) string {
 		return `{"type":"text","text":"{` + strings.ReplaceAll(fields, `"`, `\"`) + `}"}`

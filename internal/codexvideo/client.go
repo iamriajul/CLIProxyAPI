@@ -24,6 +24,10 @@ const (
 
 	clientMetadataDefinition = `{"type":"function","name":"` + clientMetadataTool + `","description":"Get the duration, display size, frame rate and audio track presence of a video attached by video_id.","strict":false,"parameters":{"type":"object","properties":{"video_id":{"type":"string"}},"required":["video_id"],"additionalProperties":false}}`
 
+	// OmittedAudioField replaces audio_url in a client read whose audio the
+	// upstream refused. It holds the note the model gets instead.
+	OmittedAudioField = "omitted"
+
 	nativeClientTool = `{"type":"video_read","execution":"client"}`
 )
 
@@ -174,6 +178,8 @@ func clientMediaParts(media ojson.Result) []map[string]string {
 		parts = append(parts,
 			map[string]string{"type": "input_text", "text": "Audio starting at " + seconds(audio.Get("start_seconds").Float())},
 			map[string]string{"type": "input_audio", "audio_url": audio.Get("audio_url").String()})
+	} else if note := audio.Get(OmittedAudioField).String(); note != "" {
+		parts = append(parts, map[string]string{"type": "input_text", "text": note})
 	}
 	return parts
 }

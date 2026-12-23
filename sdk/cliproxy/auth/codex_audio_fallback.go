@@ -63,6 +63,13 @@ func omitEarlierAudio(body []byte) ([]byte, bool) {
 	}
 	changed := false
 	for i := 0; i < newest; i++ {
+		if items[i].Get("type").String() == "video_read_call_output" && items[i].Get("output.audio.audio_url").Exists() {
+			path := list + "." + strconv.Itoa(i) + ".output.audio"
+			if doc.Set(path, map[string]string{codexvideo.OmittedAudioField: codexAudioOmitted}) == nil {
+				changed = true
+			}
+			continue
+		}
 		if !strings.Contains(items[i].Raw, audio) {
 			continue
 		}

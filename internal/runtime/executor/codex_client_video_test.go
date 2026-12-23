@@ -152,6 +152,23 @@ func TestCodexClientVideoRead(t *testing.T) {
 	}
 }
 
+// User payload rules are the last word, so they must see the bridged request.
+func TestCodexClientVideoReadPrecedesPayloadRules(t *testing.T) {
+	server, bodies := clientVideoUpstream(t)
+	cfg := &config.Config{Payload: config.PayloadConfig{Override: []config.PayloadRule{{
+		Models: []config.PayloadModelRule{{Name: "*"}},
+		Params: map[string]any{"tools.0.description": "configured", "input.2.output.0.text": "configured"},
+	}}}}
+	req := core.Request{Model: "gpt-6.3-astra", Payload: []byte(clientVideoRequest)}
+	if _, err := NewCodexExecutor(cfg).Execute(t.Context(), codexOAuthTestAuth(server.URL), req, core.Options{SourceFormat: translator.FormatOpenAIResponse, OriginalRequest: req.Payload}); err != nil {
+		t.Fatal(err)
+	}
+	sent := ojson.Parse((*bodies)[0])
+	if sent.Get("tools.0.type").String() != "function" || sent.Get("tools.0.description").String() != "configured" || sent.Get("input.2.output.0.text").String() != "configured" || !sent.Get("input.2.output.1.image_url").Exists() {
+		t.Fatal(sent.Raw)
+	}
+}
+
 // Public Responses upstreams understand the native items.
 func TestCodexClientVideoReadIsNativeForAPIKeys(t *testing.T) {
 	server, bodies := clientVideoUpstream(t)

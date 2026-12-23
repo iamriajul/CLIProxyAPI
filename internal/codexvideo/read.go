@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -171,7 +172,11 @@ func (m *Media) addPage(result ojson.Result, req ReadRequest) (next string, size
 			if !validBase64(data) {
 				return "", 0, errors.New("codexvideo: video_view returned an invalid audio clip")
 			}
-			m.Audio = append(m.Audio, "data:"+mime+";base64,"+data)
+			clip := "data:" + mime + ";base64," + data
+			if slices.Contains(m.Audio, clip) {
+				continue // a page may repeat the clip of the whole window
+			}
+			m.Audio = append(m.Audio, clip)
 			size += len(data)
 		}
 	}

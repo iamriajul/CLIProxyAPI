@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/MoeForge/moego/ojson"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexvideo"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	core "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
@@ -95,6 +96,26 @@ func TestCodexAudioRejectionFallback(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Clients that decode their own video replay its sound in native items.
+func TestOmitEarlierAudioCoversClientVideoReads(t *testing.T) {
+	read := func(output string) string {
+		return `{"type":"video_read_call_output","execution":"client","call_id":"c","output":` + output + `}`
+	}
+	sound := `"audio":{"start_seconds":0,"audio_url":"data:audio/wav;base64,YQ=="}`
+	body := `{"input":[` + read(`{"frames":[{"timestamp_seconds":0,"image_url":"data:image/jpeg;base64,Yg=="}],`+sound+`}`) + `,` + read(`{`+sound+`}`) + `,` + textTurn + `]}`
+	got, changed := omitEarlierAudio([]byte(body))
+	doc := ojson.NewDoc(got)
+	if !changed || strings.Contains(string(got), "data:audio") || !codexvideo.BridgeClientRequest(doc, nil) {
+		t.Fatalf("changed=%v body=%s", changed, got)
+	}
+	if doc.Get("input.0.output.1.image_url").String() != "data:image/jpeg;base64,Yg==" || doc.Get("input.0.output.2.text").String() != codexAudioOmitted || doc.Get("input.1.output.0.text").String() != codexAudioOmitted {
+		t.Fatal(doc.String())
+	}
+	if _, changed = omitEarlierAudio([]byte(`{"input":[` + textTurn + `,` + read(`{`+sound+`}`) + `]}`)); changed {
+		t.Fatal("dropped the newest read")
 	}
 }
 
