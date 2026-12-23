@@ -117,6 +117,8 @@ func TestClientResponseRestore(t *testing.T) {
 		assertJSONEqual(t, "tool_choice", got.Get("tool_choice").Raw, `{"type":"video_read"}`)
 		assertJSONEqual(t, "tools", got.Get("tools").Raw, `[{"type":"function","name":"mine"},`+nativeClientTool+`]`)
 	}
+	allowed := `{"tool_choice":{"type":"allowed_tools","tools":[{"type":"function","name":"mine"},{"type":"function","name":"` + clientReadTool + `"}]}}`
+	assertJSONEqual(t, "allowed tools", string(RestoreClientResponse([]byte(allowed))), `{"tool_choice":{"type":"allowed_tools","tools":[{"type":"function","name":"mine"},{"type":"video_read"}]}}`)
 	own := `{"item":` + mine + `}`
 	if got := string(RestoreClientResponse([]byte(own))); got != own {
 		t.Errorf("a caller's own function was changed: %s", got)

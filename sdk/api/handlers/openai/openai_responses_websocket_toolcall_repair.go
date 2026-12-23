@@ -593,7 +593,7 @@ func repairResponsesToolCallItems(
 			continue
 		}
 
-		if allowOrphanOutputs {
+		if allowOrphanOutputs || isHostedVideoCall(ojson.ParseBytes(item.raw)) {
 			filtered = append(filtered, item)
 			continue
 		}
@@ -669,6 +669,12 @@ func recordResponsesWebsocketToolCallsFromPayloadWithCache(cache *websocketToolO
 		callID := strings.TrimSpace(item.Get("call_id").String())
 		cache.record(sessionKey, callID, rawItem)
 	}
+}
+
+// isHostedVideoCall reports a video call the upstream executed itself. It is
+// already answered, so nothing waits for the client's output.
+func isHostedVideoCall(item ojson.Result) bool {
+	return strings.HasPrefix(item.Get("type").String(), "video_") && item.Get("execution").String() == "server"
 }
 
 func isResponsesToolCallType(itemType string) bool {

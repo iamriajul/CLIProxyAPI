@@ -202,6 +202,11 @@ func RestoreClientResponse(payload []byte) []byte {
 		if doc.Get(root+"tool_choice.name").String() == clientReadTool {
 			set(root+"tool_choice", `{"type":"video_read"}`)
 		}
+		for i, tool := range doc.Get(root + "tool_choice.tools").Array() {
+			if tool.Get("name").String() == clientReadTool {
+				set(root+"tool_choice.tools."+strconv.Itoa(i), `{"type":"video_read"}`)
+			}
+		}
 		for i, item := range doc.Get(root + "output").Array() {
 			set(root+"output."+strconv.Itoa(i), restoreClientItem(item))
 		}

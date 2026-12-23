@@ -3,6 +3,7 @@ package openai
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MoeForge/moego/ojson"
 )
@@ -47,5 +48,33 @@ func TestResponsesWebsocketTreatsVideoCallsAsToolCalls(t *testing.T) {
 	}
 	if isCompleteResponsesWebsocketToolCall(ojson.Parse(`{"type":"video_read_call","call_id":"c1","status":"in_progress"}`)) {
 		t.Error("an announced read counts as complete")
+	}
+}
+
+// A hosted read is finished when it arrives. Waiting for an output would
+// replace the conversation with the next message alone.
+func TestResponsesWebsocketHostedVideoCallNeedsNoOutput(t *testing.T) {
+	const hosted = `{"type":"video_read_call","id":"vrc_1","call_id":"c1","status":"completed","execution":"server","file_id":"file-1","start_seconds":0,"end_seconds":1,"modalities":["frames"]}`
+	pending := map[string]struct{}{}
+	recordPendingToolCallIDsFromPayload(pending, []byte(`{"type":"response.completed","response":{"output":[`+hosted+`]}}`))
+	if len(pending) != 0 {
+		t.Fatalf("hosted call is pending: %v", pending)
+	}
+	item, err := parseResponsesWebsocketInputItem([]byte(hosted))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := parseResponsesWebsocketInputItem([]byte(strings.Replace(strings.Replace(hosted, "server", "client", 1), `"c1"`, `"c2"`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := newWebsocketToolOutputCache(time.Minute, 10)
+	kept, err := repairResponsesToolCallItems(cache, cache, "s", []responsesWebsocketInputItem{item, client}, false, false, nil, true)
+	if err != nil || len(kept) != 1 || kept[0].callID != "c1" {
+		t.Fatalf("kept=%v err=%v; want the hosted call and not the unanswered client call", kept, err)
+	}
+	output := responseCompletedOutputFromPayload([]byte(`{"type":"response.completed","response":{"output":[]}}`), map[int64][]byte{0: []byte(hosted)}, nil)
+	if !strings.Contains(string(output), "vrc_1") {
+		t.Fatalf("hosted call dropped from the output: %s", output)
 	}
 }

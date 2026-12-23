@@ -903,10 +903,8 @@ func isCompleteResponsesWebsocketToolCall(item ojson.Result) bool {
 	callID := item.Get("call_id")
 	switch strings.TrimSpace(item.Get("type").String()) {
 	case "video_read_call", "video_metadata_call":
-		// Native video calls have no name or arguments. A read that is only
-		// announced has no interval yet.
-		announced := item.Get("type").String() == "video_read_call" && !item.Get("start_seconds").Exists()
-		return callID.Type == ojson.String && strings.TrimSpace(callID.String()) != "" && !announced
+		// Native video calls have no name or arguments.
+		return callID.Type == ojson.String && strings.TrimSpace(callID.String()) != "" && item.Get("status").String() != "in_progress"
 	}
 	name := item.Get("name")
 	if callID.Type != ojson.String || strings.TrimSpace(callID.String()) == "" || name.Type != ojson.String || strings.TrimSpace(name.String()) == "" {
@@ -989,7 +987,7 @@ func updatePendingToolCallIDsFromItem(pending map[string]struct{}, item ojson.Re
 	}
 	switch strings.TrimSpace(item.Get("type").String()) {
 	case "function_call", "custom_tool_call", "video_read_call", "video_metadata_call":
-		if !isCompleteResponsesWebsocketToolCall(item) {
+		if !isCompleteResponsesWebsocketToolCall(item) || isHostedVideoCall(item) {
 			return
 		}
 		callID := strings.Clone(strings.TrimSpace(item.Get("call_id").String()))
