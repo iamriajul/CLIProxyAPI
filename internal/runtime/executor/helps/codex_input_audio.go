@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/MoeForge/moego/ojson"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexvideo"
 )
 
 // IsOpenAIAPIBaseURL reports whether baseURL targets OpenAI's official API
@@ -60,7 +61,7 @@ type codexInputAudioRewrite struct {
 // the ChatGPT Codex backend and OpenAI's Responses API. It returns body
 // untouched when no rewrite applies.
 func NormalizeCodexInputAudio(body []byte) []byte {
-	if len(body) == 0 || !bytes.Contains(body, []byte(`"input_audio"`)) {
+	if len(body) == 0 || (!bytes.Contains(body, []byte(`"input_audio"`)) && !codexvideo.ClientExecuted(body)) {
 		return body
 	}
 	doc := ojson.NewDoc(body)
@@ -85,6 +86,12 @@ func NormalizeCodexInputAudioDoc(doc *ojson.Doc) bool {
 func NormalizeCodexInputAudioDocWithItems(doc *ojson.Doc, items []ojson.Result) ([]ojson.Result, bool) {
 	if doc == nil || doc.Len() == 0 {
 		return items, false
+	}
+	// Every ChatGPT-bound path passes here, so client-executed video items are
+	// translated to the backend's dialect at the same point.
+	if codexvideo.BridgeClientRequest(doc, items) {
+		_, _ = NormalizeCodexInputAudioDocWithItems(doc, nil)
+		return nil, true
 	}
 	callerSupplied := items != nil
 	if !callerSupplied {
