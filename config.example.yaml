@@ -230,6 +230,13 @@ routing:
   session-affinity: false # default: false
   # How long session-to-auth bindings are retained. Default: 1h
   session-affinity-ttl: "1h"
+  # Keep the bindings across restarts (default: false). Without this every restart binds running
+  # sessions again, often to another account, which then has to rebuild their prompt cache.
+  # They are saved to <auth-dir>/.runtime/session-affinity.cache every 30 seconds and on shutdown,
+  # so keep auth-dir on a persistent volume and run one instance per auth-dir. The file holds
+  # credential names, session IDs and hashes, no conversation text and no keys.
+  # Ignored when routing.session-affinity is false and in Home mode.
+  session-affinity-persistence: false
   # When true (default), subagents (child sessions with parent references) inherit and bind
   # to the parent's upstream credential across all providers (Claude, Codex, Antigravity, Gemini),
   # for the same model, maximizing Prompt/KV Cache reuse and minimizing TTFT.
