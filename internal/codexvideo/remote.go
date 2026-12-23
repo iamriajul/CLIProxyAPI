@@ -721,6 +721,8 @@ func setAll(doc *ojson.Doc, pairs ...any) error {
 	return nil
 }
 
+var errResponseTooLarge = fmt.Errorf("response exceeds %d bytes", maxMCPResponseBytes)
+
 type limitedReader struct {
 	r         io.Reader
 	remaining int64
@@ -728,7 +730,7 @@ type limitedReader struct {
 
 func (l *limitedReader) Read(p []byte) (int, error) {
 	if l.remaining <= 0 {
-		return 0, fmt.Errorf("response exceeds %d bytes", maxMCPResponseBytes)
+		return 0, errResponseTooLarge
 	}
 	if int64(len(p)) > l.remaining {
 		p = p[:l.remaining]

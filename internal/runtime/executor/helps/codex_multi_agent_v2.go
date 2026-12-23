@@ -6,6 +6,7 @@ import (
 
 	"github.com/MoeForge/moego/ojson"
 	multiagentv2 "github.com/router-for-me/CLIProxyAPI/v8/internal/client/codex/optimize-multi-agent-v2"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexvideo"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/thinking"
 	claudegemini "github.com/router-for-me/CLIProxyAPI/v8/internal/translator/claude/gemini"
@@ -355,6 +356,8 @@ func OptimizeCodexMultiAgentV2RequestForAuthDocWithItems(doc *ojson.Doc, inputIt
 // RestoreCodexMultiAgentV2Response restores optimized collaboration namespace
 // values before an upstream response is translated and returned to the client.
 func RestoreCodexMultiAgentV2Response(payload []byte, optimized bool) []byte {
+	// Every Codex response path passes here. Bridged video calls identify themselves by name.
+	payload = codexvideo.RestoreClientResponse(payload)
 	return multiagentv2.RestoreCodexMultiAgentV2Response(payload, optimized)
 }
 
