@@ -603,3 +603,30 @@ go test ./internal/api/handlers/management/ -run 'TestImportClaudeToken'
 go test ./sdk/cliproxy/auth/ -run 'ClaudeSetupToken'
 go test ./internal/quota/ -run 'TestClaudeFetchSkipsLongLivedToken'
 ```
+
+## session-affinity-persistence
+
+**Session bindings survive a restart (`routing.session-affinity-persistence`, off by default)**
+
+Upstream keeps bindings in memory, so every restart binds running sessions
+again, often to another account, which then rebuilds their prompt cache. On
+2026-12-23 three restarts rewrote about 4.8 million cached tokens. Upstream
+closed two pull requests for this (#6775 over repository rules, #6875) and
+offers a plugin hook instead, which covers only sessions with an explicit ID.
+Drop this when upstream stores bindings itself.
+
+- Both kinds of binding are stored: sessions with an ID (`SessionCache`) and
+  conversations matched by their history (`MerklePrefixMatcher`). A new field on
+  `sessionBinding`, `sessionEntry` or `lcpGroup` upstream must be added to the
+  snapshot types.
+- With the setting on, all accounts register their models before the server
+  accepts requests (at most 10 seconds). Upstream registers logged-in accounts
+  behind the open port, so a session that returned first moved for good.
+- `Shutdown` saves before it stops the core manager, because that clears the
+  bindings. Nothing is saved before a restore, so a failed start keeps the file.
+- The file must not end in `.json`: the auth directory reads those as accounts.
+
+```bash
+go test ./sdk/cliproxy/auth -run 'SessionBindings|Restore|BindingIsKept|BindingLeaves' -count=1
+go test ./sdk/cliproxy -run 'SessionAffinityP|AccountsAreRegistered|FailedStart|BindingsOfRemoved' -count=1
+```

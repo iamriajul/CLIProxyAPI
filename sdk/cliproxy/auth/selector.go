@@ -1421,6 +1421,7 @@ type SessionAffinitySelector struct {
 	startedAtMu         sync.RWMutex
 	startedAt           time.Time
 	startedAtOverridden bool
+	registeringUntil    atomic.Int64 // Unix nanoseconds, see KeepBindingsWhileRegistering
 }
 
 const (
@@ -1800,6 +1801,9 @@ func isStateBlockedByQuotaOrAuth(unavailable bool, quota QuotaState, nextRetryAf
 }
 
 func (s *SessionAffinitySelector) shouldPreserveBindingWhenUnavailable(ctx context.Context, candidates []*Auth, model string, opts cliproxyexecutor.Options, authID string, now time.Time) bool {
+	if s != nil && s.mayBeRegistering(candidates, authID, now) {
+		return true
+	}
 	if s == nil || (!s.rebindOnQuotaOnly && !s.rebindNeverForModel(model)) || authID == "" {
 		return false
 	}

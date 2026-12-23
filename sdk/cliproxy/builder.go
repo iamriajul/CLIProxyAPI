@@ -347,6 +347,7 @@ func (b *Builder) Build() (*Service, error) {
 		appliedRoutingState:   appliedRoutingState,
 		serverOptions:         append([]api.ServerOption(nil), b.serverOptions...),
 	}
+	service.affinityPersistence = &sessionAffinityPersistence{manager: coreManager, path: sessionAffinityPath(service.cfg)}
 	coreManager.SetLazyAntigravityCatalogResolver(service.ensureLazyAntigravityCatalog)
 	service.proxyPoolPublisher = helps.RegisterProxyPoolPublisher()
 	helps.AdvanceProxyPoolGeneration(service.proxyPoolPublisher, service.cfg)

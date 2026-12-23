@@ -889,6 +889,11 @@ type RoutingConfig struct {
 	// Automatic failover is always enabled when bound auth becomes unavailable.
 	SessionAffinity bool `yaml:"session-affinity,omitempty" json:"session-affinity,omitempty"`
 
+	// SessionAffinityPersistence keeps the bindings across restarts in
+	// <auth-dir>/.runtime/session-affinity.cache. Default: false.
+	// Ignored when SessionAffinity is false and in Home mode.
+	SessionAffinityPersistence bool `yaml:"session-affinity-persistence,omitempty" json:"session-affinity-persistence,omitempty"`
+
 	// SessionAffinityTTL specifies how long session-to-auth bindings are retained.
 	// Default: 1h. Accepts duration strings like "30m", "1h", "2h30m".
 	SessionAffinityTTL string `yaml:"session-affinity-ttl,omitempty" json:"session-affinity-ttl,omitempty"`
