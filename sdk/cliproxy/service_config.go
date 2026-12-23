@@ -296,6 +296,7 @@ func (s *Service) applyManagerConfig(ctx context.Context, commit configCommit) b
 		return false
 	}
 	routingState := normalizedRoutingRuntimeState(commit.cfg)
+	persistencePath := sessionAffinityPath(commit.cfg)
 	if s.appliedRoutingState == nil || !s.appliedRoutingState.equal(routingState) {
 		if s.appliedRoutingState != nil &&
 			routingState.sessionAffinity &&
@@ -304,14 +305,15 @@ func (s *Service) applyManagerConfig(ctx context.Context, commit configCommit) b
 				existingAffinity.SetRebindOnModels(routingState.sessionAffinityRebindOnModels)
 				s.appliedRoutingState = &routingState
 			} else {
-				s.coreManager.SetSelector(newRoutingSelectorWithExisting(routingState, s.coreManager.Selector()))
+				s.setRoutingSelector(newRoutingSelectorWithExisting(routingState, s.coreManager.Selector()), persistencePath != "")
 				s.appliedRoutingState = &routingState
 			}
 		} else {
-			s.coreManager.SetSelector(newRoutingSelectorWithExisting(routingState, s.coreManager.Selector()))
+			s.setRoutingSelector(newRoutingSelectorWithExisting(routingState, s.coreManager.Selector()), persistencePath != "")
 			s.appliedRoutingState = &routingState
 		}
 	}
+	s.affinityPersistence.configure(persistencePath)
 	s.applyRetryConfig(commit.cfg)
 	store := s.resolveCooldownStateStore(commit.cfg)
 	if !s.coreManager.ApplyConfigWithCooldownStateStore(ctx, commit.cfg, store) {
