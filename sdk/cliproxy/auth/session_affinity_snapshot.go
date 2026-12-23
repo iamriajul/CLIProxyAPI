@@ -47,25 +47,25 @@ func (s *SessionAffinitySelector) Restore(snapshot SessionAffinitySnapshot) int 
 	return s.cache.restore(snapshot.Sessions) + s.matcher.RestoreBindings(snapshot.Prefixes)
 }
 
-// KeepBindingsWhileRegistering keeps sessions bound for a while although their
-// credential is not a candidate, because it may still be registering. Requests
-// in that time are served by another credential. Use it only when the server
-// must open before all credentials are ready.
-func (s *SessionAffinitySelector) KeepBindingsWhileRegistering(limit time.Duration) {
+type registrationGrace struct {
+	until      time.Time
+	registered func(authID string) bool
+}
+
+// KeepBindingsWhileRegistering keeps sessions bound to credentials that are not
+// registered yet, for at most limit. Requests in that time are served by another
+// credential. Use it only when the server must open before all are ready.
+func (s *SessionAffinitySelector) KeepBindingsWhileRegistering(limit time.Duration, registered func(authID string) bool) {
 	if s != nil {
-		s.registeringUntil.Store(s.now().Add(limit).UnixNano())
+		s.registering.Store(&registrationGrace{until: s.now().Add(limit), registered: registered})
 	}
 }
 
-// mayBeRegistering reports whether authID may still be registering. A listed
-// candidate has registered, so its real state decides.
-func (s *SessionAffinitySelector) mayBeRegistering(candidates []*Auth, authID string, now time.Time) bool {
-	if authID == "" || now.UnixNano() >= s.registeringUntil.Load() {
-		return false
-	}
-	return !slices.ContainsFunc(candidates, func(candidate *Auth) bool {
-		return candidate != nil && candidate.ID == authID
-	})
+// stillRegistering must not be derived from the candidates: the manager also
+// leaves out credentials that are registered but exhausted.
+func (s *SessionAffinitySelector) stillRegistering(authID string, now time.Time) bool {
+	grace := s.registering.Load()
+	return grace != nil && authID != "" && now.Before(grace.until) && !grace.registered(authID)
 }
 
 // snapshot lists bindings from the least to the most recently used.

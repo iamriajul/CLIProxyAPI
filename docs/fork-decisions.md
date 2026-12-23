@@ -624,9 +624,15 @@ Drop this when upstream stores bindings itself.
   behind the open port, so a session that returned first moved for good.
 - `Shutdown` saves before it stops the core manager, because that clears the
   bindings. Nothing is saved before a restore, so a failed start keeps the file.
+- If that limit passes, sessions of accounts that are still unregistered stay
+  bound for a minute. Registration comes from the model registry, not from the
+  candidate list: that list also omits exhausted accounts, whose sessions must move.
+- Bindings of accounts that are missing or disabled at the start are dropped.
+- Postgres storage clears the auth directory at the start, so it never restores.
 - The file must not end in `.json`: the auth directory reads those as accounts.
 
 ```bash
-go test ./sdk/cliproxy/auth -run 'SessionBindings|Restore|BindingIsKept|BindingLeaves' -count=1
-go test ./sdk/cliproxy -run 'SessionAffinityP|AccountsAreRegistered|FailedStart|BindingsOfRemoved' -count=1
+go test ./sdk/cliproxy/session -run 'Restore' -count=1
+go test ./sdk/cliproxy/auth -run 'SessionBindings|Restore|BindingIsKept|BindingLeaves|SnapshotCovers' -count=1
+go test ./sdk/cliproxy -run 'SessionAffinityP|AccountsAreRegistered|FailedStart|BindingsOfRemoved|SlowAccounts|RunRestores' -count=1
 ```

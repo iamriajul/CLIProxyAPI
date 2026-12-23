@@ -2,11 +2,15 @@ package cliproxy
 
 import (
 	"context"
+	"errors"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
@@ -219,4 +223,101 @@ func TestBindingsOfRemovedAccountsAreDropped(t *testing.T) {
 	if len(snapshot.Sessions) != 1 || snapshot.Sessions[0].AuthID != "b" {
 		t.Fatalf("restored %+v", snapshot.Sessions)
 	}
+}
+
+// A slow provider must not delay the start for long, nor move its sessions.
+func TestSlowAccountsKeepTheirSessionsWhenTheServerOpensEarly(t *testing.T) {
+	dir := t.TempDir()
+	first := openedService(t, persistentConfig(dir, true))
+	servedBy(t, first, "s1", "b")
+	shutdownService(t, first)
+	for _, id := range []string{"a", "b"} {
+		GlobalModelRegistry().UnregisterClient(id)
+	}
+
+	second := affinityService(t, persistentConfig(dir, true))
+	defer shutdownService(t, second)
+	second.affinityPersistence.registrationLimit = 10 * time.Millisecond
+	release, finished := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	modelRegistrationTaskPostRunHook = func(id string) {
+		// The hook runs after registration, so undo it to imitate a slow provider.
+		if id == "b" {
+			GlobalModelRegistry().UnregisterClient("b")
+			<-release
+			once.Do(func() { close(finished) })
+		}
+	}
+	t.Cleanup(func() { modelRegistrationTaskPostRunHook = nil })
+	second.restoreSessionAffinity(t.Context())
+	if got := servedBy(t, second, "s1", "a"); got != "a" {
+		t.Fatalf("early request served by %s", got)
+	}
+	if got := servedBy(t, second, "s1", "a", "b"); got != "b" {
+		t.Errorf("the early request moved the session to %s", got)
+	}
+	close(release)
+	<-finished
+}
+
+// The other tests call restoreSessionAffinity themselves. This one fails when
+// the real start or shutdown no longer uses the stored bindings.
+func TestRunRestoresAndSavesSessionBindings(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, ".runtime", "session-affinity.cache")
+	for _, id := range []string{"run-a.json", "run-b.json"} {
+		if err := os.WriteFile(filepath.Join(dir, id), []byte(`{"type":"claude","access_token":"`+id+`"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { GlobalModelRegistry().UnregisterClient(id) })
+	}
+	run := func(check func(*Service)) {
+		t.Helper()
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := persistentConfig(dir, true)
+		cfg.Host, cfg.Port = "127.0.0.1", listener.Addr().(*net.TCPAddr).Port
+		if err = listener.Close(); err != nil {
+			t.Fatal(err)
+		}
+		configPath := filepath.Join(t.TempDir(), "config.yaml")
+		if err = os.WriteFile(configPath, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		checked := false
+		service, err := NewBuilder().WithConfig(cfg).WithConfigPath(configPath).
+			WithWatcherFactory(func(string, string, func(*config.Config)) (*WatcherWrapper, error) { return &WatcherWrapper{}, nil }).
+			WithHooks(Hooks{OnAfterStart: func(s *Service) { // the server is open, the watcher not started
+				check(s)
+				checked = true
+				cancel()
+			}}).Build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = service.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+		if !checked {
+			t.Fatal("the service did not start")
+		}
+	}
+	run(func(s *Service) { servedBy(t, s, "s1", "run-b.json") })
+	if _, err := os.Stat(file); err != nil {
+		t.Fatalf("not saved on shutdown: %v", err)
+	}
+	run(func(s *Service) {
+		for _, id := range []string{"run-a.json", "run-b.json"} {
+			if len(GlobalModelRegistry().GetModelsForClient(id)) == 0 {
+				t.Errorf("the server opened before %s was ready", id)
+			}
+		}
+		if got := servedBy(t, s, "s1", "run-a.json", "run-b.json"); got != "run-b.json" {
+			t.Errorf("the restart moved the session to %s", got)
+		}
+	})
 }

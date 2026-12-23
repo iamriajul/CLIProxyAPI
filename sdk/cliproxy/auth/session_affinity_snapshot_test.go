@@ -3,11 +3,13 @@ package auth
 import (
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/MoeForge/moego/json"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 )
@@ -97,15 +99,18 @@ func TestBindingIsKeptWhileItsCredentialRegisters(t *testing.T) {
 			after := snapshotSelector(time.Hour, &now)
 			defer after.Stop()
 			restart(t, before, after)
-			after.KeepBindingsWhileRegistering(time.Minute)
+			registered := false
+			after.KeepBindingsWhileRegistering(time.Minute, func(string) bool { return registered })
 			if got := pickID(t, after, opts(2), "a"); got != "a" {
 				t.Fatalf("early request was not served: %s", got)
 			}
 			now = now.Add(5 * time.Second)
+			registered = true
 			if got := pickID(t, after, opts(3), "a", "b"); got != "b" {
 				t.Fatalf("the early request moved the session to %s", got)
 			}
 			// A credential that never comes back must not hold the session.
+			registered = false
 			now = now.Add(time.Minute)
 			pickID(t, after, opts(4), "a")
 			if got := pickID(t, after, opts(5), "a", "b"); got != "a" {
@@ -115,22 +120,40 @@ func TestBindingIsKeptWhileItsCredentialRegisters(t *testing.T) {
 	}
 }
 
-// A credential that is present but out of quota is known to be unusable.
+// The manager leaves an exhausted credential out of the candidates, just like
+// one that is still registering. Only the latter may hold its sessions.
 func TestRestoredBindingLeavesAnExhaustedCredential(t *testing.T) {
-	before := snapshotSelector(time.Hour, nil)
-	pickID(t, before, withID("s1"), "b")
+	const provider, model = "claude", "affinity-snapshot-model"
 	after := snapshotSelector(time.Hour, nil)
+	manager := NewManager(nil, after, nil)
 	defer after.Stop()
-	restart(t, before, after)
-	after.KeepBindingsWhileRegistering(time.Minute)
-	reset := time.Now().Add(time.Hour)
-	exhausted := &Auth{ID: "b", Provider: "claude", Unavailable: true, NextRetryAfter: reset, Quota: QuotaState{Exceeded: true, NextRecoverAt: reset}}
-	got, err := after.Pick(t.Context(), "claude", "claude-opus-5-6", withID("s1"), []*Auth{{ID: "a", Provider: "claude"}, exhausted})
-	if err != nil || got.ID != "a" {
-		t.Fatalf("Pick() = %v, %v", got, err)
+	manager.RegisterExecutor(schedulerTestExecutor{provider: provider})
+	for _, id := range []string{"snapshot-a", "snapshot-b", "snapshot-c"} {
+		if _, err := manager.Register(WithSkipPersist(t.Context()), &Auth{ID: id, Provider: provider, Status: StatusActive}); err != nil {
+			t.Fatal(err)
+		}
+		registry.GetGlobalRegistry().RegisterClient(id, provider, []*registry.ModelInfo{{ID: model}})
+		t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(id) })
 	}
-	if id := pickID(t, after, withID("s1"), "a", "b"); id != "a" {
-		t.Fatalf("session went back to %s, want it bound to the new account", id)
+	retry := time.Hour
+	manager.MarkResult(t.Context(), Result{AuthID: "snapshot-b", Provider: provider, Model: model, RetryAfter: &retry, Error: &Error{HTTPStatus: http.StatusTooManyRequests, Message: "quota"}})
+
+	before := snapshotSelector(time.Hour, nil)
+	if _, err := before.Pick(t.Context(), provider, model, withID("s1"), []*Auth{{ID: "snapshot-b", Provider: provider}}); err != nil {
+		t.Fatal(err)
+	}
+	restart(t, before, after)
+	after.KeepBindingsWhileRegistering(time.Minute, func(id string) bool {
+		return len(registry.GetGlobalRegistry().GetModelsForClient(id)) > 0
+	})
+	got, err := manager.SelectAuth(t.Context(), provider, model, withID("s1"))
+	if err != nil || got.ID == "snapshot-b" {
+		t.Fatalf("SelectAuth() = %v, %v", got, err)
+	}
+	for _, binding := range after.Snapshot().Sessions {
+		if binding.AuthID == "snapshot-b" {
+			t.Fatalf("the session is still bound to the exhausted credential: %+v", binding)
+		}
 	}
 }
 
@@ -203,6 +226,17 @@ func TestRestoreKeepsOrderAndMetadata(t *testing.T) {
 	newest := small.snapshot()
 	if last := newest[len(newest)-1].Sequence; last <= want[2].Sequence && last <= want[1].Sequence {
 		t.Errorf("a new selection ranks below a restored one: %d", last)
+	}
+}
+
+// A field added upstream must be stored too, or a restart loses it.
+func TestSnapshotCoversEverySessionField(t *testing.T) {
+	const entryFields, bindingFields = 5, 8
+	if got := reflect.TypeFor[sessionEntry]().NumField(); got != entryFields {
+		t.Errorf("sessionEntry has %d fields: store the new one in SessionBindingSnapshot, then update this number", got)
+	}
+	if got := reflect.TypeFor[sessionBinding]().NumField(); got != bindingFields {
+		t.Errorf("sessionBinding has %d fields: store the new one in SessionBindingSnapshot, then update this number", got)
 	}
 }
 

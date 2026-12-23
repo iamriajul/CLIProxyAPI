@@ -21,6 +21,9 @@ type PrefixBindingSnapshot struct {
 	Fingerprints      []string  `json:"fingerprints"`
 	TailFingerprints  []string  `json:"tail_fingerprints,omitempty"`
 	ExpiresAt         time.Time `json:"expires_at"`
+	// The order of use and of release decides which binding of a session is current.
+	AccessNumber        uint64 `json:"access_number,omitempty"`
+	UnboundAccessNumber uint64 `json:"unbound_access_number,omitempty"`
 }
 
 // SnapshotBindings returns the live conversations, least recently used first.
@@ -43,20 +46,22 @@ func (m *MerklePrefixMatcher) SnapshotBindings() []PrefixBindingSnapshot {
 			continue
 		}
 		out = append(out, PrefixBindingSnapshot{
-			Namespace:         group.namespace,
-			AuthID:            group.authID,
-			LastBoundAuthID:   group.lastBoundAuthID,
-			SessionID:         group.sessionID,
-			ParentSessionID:   group.parentSessionID,
-			MinPrefixLength:   group.minPrefixLength,
-			IsFork:            group.isFork,
-			IsCompaction:      group.isCompaction,
-			CrossAccount:      group.crossAccount,
-			NodeKind:          group.nodeKind,
-			EnvironmentDigest: group.environmentDigest,
-			Fingerprints:      slices.Clone(group.fingerprints),
-			TailFingerprints:  slices.Clone(group.tailFingerprints),
-			ExpiresAt:         group.expiresAt,
+			Namespace:           group.namespace,
+			AuthID:              group.authID,
+			LastBoundAuthID:     group.lastBoundAuthID,
+			SessionID:           group.sessionID,
+			ParentSessionID:     group.parentSessionID,
+			MinPrefixLength:     group.minPrefixLength,
+			IsFork:              group.isFork,
+			IsCompaction:        group.isCompaction,
+			CrossAccount:        group.crossAccount,
+			NodeKind:            group.nodeKind,
+			EnvironmentDigest:   group.environmentDigest,
+			Fingerprints:        slices.Clone(group.fingerprints),
+			TailFingerprints:    slices.Clone(group.tailFingerprints),
+			ExpiresAt:           group.expiresAt,
+			AccessNumber:        group.lastAccessNumber,
+			UnboundAccessNumber: group.unboundAccessNumber,
 		})
 	}
 	return out
@@ -73,7 +78,7 @@ func (m *MerklePrefixMatcher) RestoreBindings(items []PrefixBindingSnapshot) int
 	m.prepareLocked()
 	now := m.now()
 	limit := now.Add(m.ttl)
-	restored := 0
+	restored, base := 0, m.accessCounter
 	for _, item := range items {
 		fingerprints, minPrefixLength, ok := m.sanitizeFingerprints(item.Fingerprints, item.MinPrefixLength)
 		if !ok || item.SessionID == "" || !now.Before(item.ExpiresAt) {
@@ -87,7 +92,7 @@ func (m *MerklePrefixMatcher) RestoreBindings(items []PrefixBindingSnapshot) int
 		if expiresAt.After(limit) {
 			expiresAt = limit
 		}
-		m.addGroupLocked(&lcpGroup{
+		group := &lcpGroup{
 			key:               key,
 			namespace:         item.Namespace,
 			authID:            item.AuthID,
@@ -103,7 +108,16 @@ func (m *MerklePrefixMatcher) RestoreBindings(items []PrefixBindingSnapshot) int
 			fingerprints:      slices.Clone(fingerprints),
 			tailFingerprints:  slices.Clone(item.TailFingerprints),
 			expiresAt:         expiresAt,
-		})
+		}
+		m.addGroupLocked(group)
+		if item.AccessNumber > 0 {
+			group.lastAccessNumber = base + item.AccessNumber
+		}
+		if item.UnboundAccessNumber > 0 {
+			group.unboundAccessNumber = base + item.UnboundAccessNumber
+		}
+		// New uses and releases must rank after every restored one.
+		m.accessCounter = max(m.accessCounter, group.lastAccessNumber, group.unboundAccessNumber)
 		restored++
 	}
 	return restored

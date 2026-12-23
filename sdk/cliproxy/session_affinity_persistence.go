@@ -21,9 +21,8 @@ import (
 )
 
 const (
-	sessionAffinityFileVersion  = 1
-	sessionAffinitySaveInterval = 30 * time.Second
-	// sessionAffinityRegistrationLimit bounds how long a slow provider can delay the start.
+	sessionAffinityFileVersion       = 1
+	sessionAffinitySaveInterval      = 30 * time.Second
 	sessionAffinityRegistrationLimit = 10 * time.Second
 	sessionAffinityRegistrationGrace = time.Minute
 )
@@ -37,6 +36,8 @@ type sessionAffinityFile struct {
 // not move running conversations to another account and lose their prompt cache.
 type sessionAffinityPersistence struct {
 	manager *coreauth.Manager
+	// registrationLimit bounds how long a slow provider can delay the start.
+	registrationLimit time.Duration
 
 	mu     sync.Mutex
 	path   string // empty while disabled
@@ -81,7 +82,7 @@ func (s *Service) restoreSessionAffinity(ctx context.Context) {
 		defer close(registered)
 		s.registerModelsForAuthBatch(coreauth.WithSkipPersist(ctx), accounts)
 	}()
-	timer := time.NewTimer(sessionAffinityRegistrationLimit)
+	timer := time.NewTimer(p.registrationLimit)
 	defer timer.Stop()
 	complete := true
 	select {
@@ -97,8 +98,10 @@ func (s *Service) restoreSessionAffinity(ctx context.Context) {
 		return ok && auth != nil && !auth.Disabled
 	})
 	if selector := p.selector(); !complete && selector != nil {
-		log.Warnf("session affinity: some accounts are still registering after %s", sessionAffinityRegistrationLimit)
-		selector.KeepBindingsWhileRegistering(sessionAffinityRegistrationGrace)
+		log.Warnf("session affinity: some accounts are still registering after %s", p.registrationLimit)
+		selector.KeepBindingsWhileRegistering(sessionAffinityRegistrationGrace, func(authID string) bool {
+			return len(GlobalModelRegistry().GetModelsForClient(authID)) > 0
+		})
 	}
 }
 
@@ -202,7 +205,11 @@ func (p *sessionAffinityPersistence) saveLocked() {
 	if p.path == "" || p.stop == nil || selector == nil {
 		return
 	}
-	data, err := json.Marshal(sessionAffinityFile{Version: sessionAffinityFileVersion, SessionAffinitySnapshot: selector.Snapshot()})
+	snapshot := selector.Snapshot()
+	if p.selector() != selector {
+		return // replaced and cleared meanwhile; the next save stores the new one
+	}
+	data, err := json.Marshal(sessionAffinityFile{Version: sessionAffinityFileVersion, SessionAffinitySnapshot: snapshot})
 	sum := sha256.Sum256(data)
 	if err == nil && sum == p.saved {
 		return
