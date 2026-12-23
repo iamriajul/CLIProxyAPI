@@ -186,6 +186,8 @@ func (s *Service) Run(ctx context.Context) error {
 		s.hooks.OnBeforeStart(s.currentConfig())
 	}
 
+	s.restoreSessionAffinity(ctx)
+
 	s.serverErr = make(chan error, 1)
 	go func() {
 		if errStart := s.server.Start(); errStart != nil {
@@ -273,6 +275,9 @@ func (s *Service) Shutdown(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+
+	// Stopping the core manager below clears the bindings.
+	s.affinityPersistence.close()
 
 	var refreshErr error
 	if s.coreManager != nil {
