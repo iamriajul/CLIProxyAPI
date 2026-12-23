@@ -238,17 +238,16 @@ func TestSlowAccountsKeepTheirSessionsWhenTheServerOpensEarly(t *testing.T) {
 	second := affinityService(t, persistentConfig(dir, true))
 	defer shutdownService(t, second)
 	second.affinityPersistence.registrationLimit = 10 * time.Millisecond
-	release, finished := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	modelRegistrationTaskPostRunHook = func(id string) {
-		// The hook runs after registration, so undo it to imitate a slow provider.
-		if id == "b" {
-			GlobalModelRegistry().UnregisterClient("b")
-			<-release
-			once.Do(func() { close(finished) })
-		}
-	}
-	t.Cleanup(func() { modelRegistrationTaskPostRunHook = nil })
+	release := make(chan struct{})
+	var registering sync.WaitGroup
+	registering.Add(2)
+	modelRegistrationTaskHook = func() { <-release } // before an account registers
+	modelRegistrationTaskPostRunHook = func(string) { registering.Done() }
+	defer func() {
+		close(release)
+		registering.Wait()
+		modelRegistrationTaskHook, modelRegistrationTaskPostRunHook = nil, nil
+	}()
 	second.restoreSessionAffinity(t.Context())
 	if got := servedBy(t, second, "s1", "a"); got != "a" {
 		t.Fatalf("early request served by %s", got)
@@ -256,8 +255,6 @@ func TestSlowAccountsKeepTheirSessionsWhenTheServerOpensEarly(t *testing.T) {
 	if got := servedBy(t, second, "s1", "a", "b"); got != "b" {
 		t.Errorf("the early request moved the session to %s", got)
 	}
-	close(release)
-	<-finished
 }
 
 // The other tests call restoreSessionAffinity themselves. This one fails when

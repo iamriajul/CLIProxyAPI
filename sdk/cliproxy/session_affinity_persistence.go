@@ -206,8 +206,12 @@ func (p *sessionAffinityPersistence) saveLocked() {
 		return
 	}
 	snapshot := selector.Snapshot()
-	if p.selector() != selector {
-		return // replaced and cleared meanwhile; the next save stores the new one
+	// A replaced selector is cleared, so its snapshot may be empty.
+	for current := p.selector(); current != selector; current = p.selector() {
+		if selector = current; selector == nil {
+			return
+		}
+		snapshot = selector.Snapshot()
 	}
 	data, err := json.Marshal(sessionAffinityFile{Version: sessionAffinityFileVersion, SessionAffinitySnapshot: snapshot})
 	sum := sha256.Sum256(data)
