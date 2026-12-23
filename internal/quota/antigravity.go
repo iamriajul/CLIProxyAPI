@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/json"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/antigravity"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
@@ -55,6 +56,10 @@ func (*AntigravityFetcher) Fetch(ctx context.Context, req FetchRequest) (*Snapsh
 		"Authorization": "Bearer " + token,
 		"Content-Type":  "application/json",
 		"User-Agent":    antigravityUserAgent,
+	}
+	// Unified OAuth credentials are only accepted on v1internal with a track.
+	if track := antigravity.AccountTrackForMetadata(req.Auth.Metadata); track != "" {
+		headers[antigravity.AccountTrackHeader] = track
 	}
 	body, err := json.Marshal(map[string]string{"project": projectID})
 	if err != nil {

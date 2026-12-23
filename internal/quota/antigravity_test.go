@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/auth/antigravity"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
 )
 
@@ -133,6 +134,44 @@ func TestAntigravityFetcher(t *testing.T) {
 	weekly := snapshot.Windows[3]
 	if got := weekly.ResetAt.UTC().Format("2006-01-02T15:04:05Z"); got != "2026-09-28T00:00:00Z" {
 		t.Fatalf("gemini weekly reset = %s", got)
+	}
+}
+
+func TestAntigravityFetcherAccountTrack(t *testing.T) {
+	tests := []struct {
+		name        string
+		oauthClient string
+		want        string
+	}{
+		{name: "unified", oauthClient: antigravity.OAuthClientUnified, want: antigravity.AccountTrackConsumer},
+		{name: "consumer", oauthClient: antigravity.OAuthClientConsumer, want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := map[string]string{}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got[r.URL.Path] = r.Header.Get(antigravity.AccountTrackHeader)
+				if r.URL.Path == "/quota" {
+					_, _ = w.Write([]byte(antigravityTestQuotaFixture))
+					return
+				}
+				_, _ = w.Write([]byte(antigravityTestSubscriptionFixture))
+			}))
+			defer server.Close()
+			withAntigravityURLs(t, []string{server.URL + "/quota"}, server.URL+"/subscription")
+
+			auth := antigravityTestAuth()
+			auth.Metadata[antigravity.OAuthClientMetadataKey] = tt.oauthClient
+			if _, err := NewAntigravityFetcher().Fetch(context.Background(), FetchRequest{Auth: auth, Client: server.Client()}); err != nil {
+				t.Fatalf("Fetch: %v", err)
+			}
+			for _, path := range []string{"/quota", "/subscription"} {
+				track, called := got[path]
+				if !called || track != tt.want {
+					t.Errorf("%s account track = %q (called %v), want %q", path, track, called, tt.want)
+				}
+			}
+		})
 	}
 }
 
