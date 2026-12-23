@@ -472,6 +472,11 @@ func (m *Manager) withCodexClientRequest(ctx context.Context, isImage bool, chec
 }
 
 func (m *Manager) Execute(ctx context.Context, providers []string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+	if m.codexAudioFallbackEnabled(ctx, providers) {
+		return withCodexAudioFallback(ctx, req, opts, func(ctx context.Context, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
+			return m.Execute(ctx, providers, req, opts)
+		}, nil)
+	}
 	scope := m.beginInFlight("")
 	defer func() { scope.end() }()
 	ctx = cliproxyexecutor.WithRequestProxyURL(ctx, opts.ProxyURL)
@@ -767,6 +772,14 @@ func (m *Manager) ExecuteCount(ctx context.Context, providers []string, req clip
 // ExecuteStream performs a streaming execution using the configured selector and executor.
 // It supports multiple providers for the same model and round-robins the starting provider per model.
 func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (result *cliproxyexecutor.StreamResult, err error) {
+	if m.codexAudioFallbackEnabled(ctx, providers) {
+		return withCodexAudioFallback(ctx, req, opts, func(ctx context.Context, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (*cliproxyexecutor.StreamResult, error) {
+			return m.ExecuteStream(ctx, providers, req, opts)
+		}, func(refused *cliproxyexecutor.StreamResult) {
+			for range refused.Chunks { // holds only the error; draining ends its in-flight scope
+			}
+		})
+	}
 	scope := m.beginInFlight("")
 	defer func() {
 		if scope != nil {
@@ -1049,6 +1062,7 @@ func (m *Manager) ExecuteStream(ctx context.Context, providers []string, req cli
 				continuitySession.terminalErr = lastErr
 				streamErr = markContinuityTerminatedError(streamErr)
 			}
+			noteCodexStreamRefusal(ctx, streamErr)
 			return streamErrorResult(bootstrapErr.Headers(), streamErr), nil
 		}
 		if continuitySession.terminated {

@@ -508,3 +508,39 @@ grep -q 'helps.TranscriptionSourceFormat' sdk/api/handlers/model_execution.go
 go test ./internal/api/ -run 'TestAudioTranscriptions'
 go test ./internal/runtime/executor/helps/ -run 'TestParseTranscriptionUpload|TestBuildChatGPTTranscribeBody'
 ```
+
+## codex-video-media
+
+**Astra video reads: client execution, original audio, longer clips, stated coverage**
+
+Covers upstream issues #9161, #9142 and #9170, all open when this was written
+(v8.1.36). Drop the matching part when upstream ships its own.
+
+- Client-executed `video_read` is translated for the ChatGPT Codex backend as
+  two functions with reserved names. The names alone identify a call on the way
+  back, so no transport keeps state and there is one hook each way: the audio
+  normalizer for requests, `RestoreCodexMultiAgentV2Response` for responses.
+  Upstream's hosted matcher rejected these requests, and its test pins that, so
+  the handler checks for client execution before calling it.
+- Hosted reads return the original audio, follow `next_cursor`, take their
+  limits from `multimedia.codex-video-limits`, and report `coverage`. `Remote`
+  gained `Read` beside upstream's `View`, whose signature its tests pin; `Run`
+  uses `Read` when the viewer has it.
+- The WebSocket transcript helpers in `sdk/api/handlers/openai` list the native
+  video call and output types beside `function_call`. A new switch on tool call
+  types there needs them too.
+- `upstream.codex.audio-rejection-fallback` is opt-in because it changes what
+  the model sees.
+
+The media shapes were checked against the live backend on 2026-12-23: images and
+WAV audio are accepted both inside a `function_call_output` and in a user
+message after it.
+
+```bash
+go test ./internal/codexvideo -count=1
+go test ./internal/runtime/executor -run 'TestCodexClientVideoRead|TestCodexVideoAudioFollowsTheCatalog' -count=1
+go test ./internal/api -run TestVideoStreamingAndClientExecution -count=1
+go test ./internal/config -run 'TestCodexVideoLimits|TestCodexAudioRejectionFallbackPath' -count=1
+go test ./sdk/cliproxy/auth -run 'TestCodexAudioRejectionFallback|TestOmitEarlierAudio|ExecuteStream|Bootstrap' -count=1
+go test ./sdk/api/handlers/openai -count=1
+```

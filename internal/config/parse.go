@@ -107,6 +107,9 @@ func validateStartupConfig(data []byte, optional bool) (*startupConfig, error) {
 	if errValidate := cfg.Codex.LiveMediaRelay.Validate(); errValidate != nil {
 		return nil, errValidate
 	}
+	if errVideo := cfg.CodexVideoLimits.Validate(); errVideo != nil {
+		return nil, errVideo
+	}
 	if errAntigravity := cfg.Antigravity.Validate(); errAntigravity != nil {
 		return nil, errAntigravity
 	}

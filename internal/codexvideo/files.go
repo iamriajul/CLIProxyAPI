@@ -90,6 +90,13 @@ func NewStore() *Store {
 	return newStore(DefaultMaxFileBytes, DefaultMaxTotalBytes, DefaultMaxFiles, DefaultTTL)
 }
 
+// NewStoreWithLimits returns a Store with configured byte limits.
+func NewStoreWithLimits(maxFile, maxOwner, maxTotal int64) *Store {
+	store := newStore(maxFile, maxTotal, DefaultMaxFiles, DefaultTTL)
+	store.maxOwnerBytes = maxOwner
+	return store
+}
+
 func newStore(maxFile, maxTotal int64, maxFiles int, ttl time.Duration) *Store {
 	return &Store{
 		files:         make(map[string]*storedFile),
