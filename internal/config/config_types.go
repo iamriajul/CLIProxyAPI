@@ -473,6 +473,9 @@ type CodexConfig struct {
 	// ResponseSteering enables full-duplex Codex WebSockets, bound to one
 	// upstream model/account/socket for their entire lifetime. Default is false.
 	ResponseSteering bool `yaml:"response-steering" json:"response-steering"`
+	// AudioRejectionFallback retries once with older audio replaced by a note
+	// when the Codex backend refuses audio input. Default is false.
+	AudioRejectionFallback bool `yaml:"audio-rejection-fallback,omitempty" json:"audio-rejection-fallback,omitempty"`
 	// SignInWithChatGPTIdentifier configures the identifier (agent_name_hint and User-Agent prefix)
 	// for Codex Sign in with ChatGPT (SIWC) OAuth authorization and API requests.
 	// Defaults to "CLIProxyAPI".

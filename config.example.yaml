@@ -571,6 +571,11 @@ upstream:
     # Experimental full-duplex Codex Responses WebSocket steering (default: false).
     # Keeps one upstream account/model per socket; accepted input is never replayed.
     response-steering: false
+    # Retry once when the Codex backend answers "Audio input is not supported" (default: false).
+    # Audio from earlier in the conversation is replaced by a short note, so one refused clip
+    # does not break every later turn. Audio in the newest input is never dropped: that request
+    # still fails. Combine with an oauth.request-scoped-errors "continue" rule to try other accounts first.
+    audio-rejection-fallback: false
     # Compress request bodies sent to the ChatGPT Codex backend with zstd,
     # mirroring the official Codex client. Applies only to OAuth credentials
     # targeting https://chatgpt.com/backend-api/codex (API-key credentials,
@@ -1566,6 +1571,16 @@ multimedia:
   # Experimental: stage MP4 files in memory for Codex OAuth video reads.
   # Requires authenticated callers. See docs/codex-video.md before enabling.
   codex-video: false
+  # Limits for codex-video. Values shown are the defaults. Uploads are kept in memory,
+  # so size max-total-mb to the machine. Storage limits (the first three) apply on restart.
+  # codex-video-limits:
+  #   max-file-mb: 32          # one upload, at most 512
+  #   max-caller-mb: 64        # stored per API key, at least max-file-mb
+  #   max-total-mb: 128        # stored for everyone, at least max-caller-mb
+  #   max-reads: 4             # reads per request, at most 32
+  #   max-frames-per-read: 12  # at most 120
+  #   max-media-mb: 16         # encoded frames and audio per request, at most 256
+  #   resolution: 360          # short side of a normal frame, at most 720
 
   # disable-image-generation supports: false (default), true, "chat", or "passthrough".
   # - true: disable image_generation everywhere (also returns 404 for /v1/images/generations and /v1/images/edits).

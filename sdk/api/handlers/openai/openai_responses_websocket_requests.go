@@ -203,7 +203,7 @@ func shouldReplaceWebsocketTranscript(rawJSON []byte, nextInput ojson.Result) bo
 
 	for _, item := range nextInput.Array() {
 		switch strings.TrimSpace(item.Get("type").String()) {
-		case "function_call", "custom_tool_call":
+		case "function_call", "custom_tool_call", "video_read_call", "video_metadata_call":
 			return true
 		case "message":
 			if strings.TrimSpace(item.Get("role").String()) == "assistant" {
@@ -278,7 +278,7 @@ func inputSatisfiesPendingToolCalls(input ojson.Result, pendingCallIDs []string)
 	outputs := make(map[string]struct{}, len(pendingCallIDs))
 	for _, item := range input.Array() {
 		switch strings.TrimSpace(item.Get("type").String()) {
-		case "function_call_output", "custom_tool_call_output":
+		case "function_call_output", "custom_tool_call_output", "video_read_call_output", "video_metadata_call_output":
 			callID := strings.TrimSpace(item.Get("call_id").String())
 			if callID != "" {
 				outputs[callID] = struct{}{}
@@ -793,7 +793,7 @@ func dedupeResponsesWebsocketInputItems(items []responsesWebsocketInputItem) []r
 	referencedCallIDs := make(map[string]struct{}, len(items))
 	for _, item := range items {
 		switch item.itemType {
-		case "function_call_output", "custom_tool_call_output":
+		case "function_call_output", "custom_tool_call_output", "video_read_call_output", "video_metadata_call_output":
 			if item.callID != "" {
 				referencedCallIDs[item.callID] = struct{}{}
 			}

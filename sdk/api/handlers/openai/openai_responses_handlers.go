@@ -929,7 +929,7 @@ type OpenAIResponsesAPIHandler struct {
 func NewOpenAIResponsesAPIHandler(apiHandlers *handlers.BaseAPIHandler) *OpenAIResponsesAPIHandler {
 	return &OpenAIResponsesAPIHandler{
 		BaseAPIHandler: apiHandlers,
-		videos:         codexvideo.NewStore(),
+		videos:         newVideoStore(apiHandlers),
 	}
 }
 
