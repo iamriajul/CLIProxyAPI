@@ -1,0 +1,118 @@
+package auth
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/MoeForge/moego/ojson"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
+	core "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+)
+
+type deafError struct{}
+
+func (deafError) Error() string {
+	return `{"error":{"message":"Audio input is not supported by this model.","type":"invalid_request_error"}}`
+}
+func (deafError) StatusCode() int { return http.StatusBadRequest }
+
+// deafExecutor refuses any audio, like an account without the capability.
+type deafExecutor struct {
+	issue7725UnauthorizedExecutor
+	bodies []string
+}
+
+func (e *deafExecutor) attempt(req core.Request) error {
+	e.bodies = append(e.bodies, string(req.Payload))
+	if strings.Contains(string(req.Payload), `"input_audio"`) {
+		return deafError{}
+	}
+	return nil
+}
+
+func (e *deafExecutor) Execute(_ context.Context, _ *Auth, req core.Request, _ core.Options) (core.Response, error) {
+	return core.Response{Payload: []byte(`{}`)}, e.attempt(req)
+}
+
+func (e *deafExecutor) ExecuteStream(_ context.Context, _ *Auth, req core.Request, _ core.Options) (*core.StreamResult, error) {
+	if err := e.attempt(req); err != nil {
+		return nil, err
+	}
+	chunks := make(chan core.StreamChunk, 1)
+	chunks <- core.StreamChunk{Payload: []byte("data: {}")}
+	close(chunks)
+	return &core.StreamResult{Chunks: chunks}, nil
+}
+
+const (
+	heardTurn = `{"type":"function_call","call_id":"c","name":"f","arguments":"{}"},{"type":"function_call_output","call_id":"c","output":[{"type":"input_text","text":"clip"},{"type":"input_audio","audio_url":"data:audio/wav;base64,YQ=="}]}`
+	textTurn  = `{"role":"user","content":[{"type":"input_text","text":"go on"}]}`
+)
+
+func TestCodexAudioRejectionFallback(t *testing.T) {
+	const model = "audio-fallback-test"
+	for name, tc := range map[string]struct {
+		enabled  bool
+		input    string
+		attempts int
+		ok       bool
+	}{
+		"earlier audio is replaced": {true, heardTurn + "," + textTurn, 2, true},
+		"newest audio still fails":  {true, textTurn + "," + heardTurn, 1, false},
+		"off by default":            {false, heardTurn + "," + textTurn, 1, false},
+	} {
+		for _, stream := range []bool{false, true} {
+			t.Run(name, func(t *testing.T) {
+				m := NewManager(nil, nil, nil)
+				m.SetConfig(&config.Config{Codex: config.CodexConfig{AudioRejectionFallback: tc.enabled}})
+				e := new(deafExecutor)
+				m.RegisterExecutor(e)
+				a := &Auth{ID: "audio-fallback-auth", Provider: "codex", Status: StatusActive, Metadata: map[string]any{"access_token": "x"}}
+				registry.GetGlobalRegistry().RegisterClient(a.ID, "codex", []*registry.ModelInfo{{ID: model}})
+				t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(a.ID) })
+				if _, err := m.Register(t.Context(), a); err != nil {
+					t.Fatal(err)
+				}
+				body := []byte(`{"model":"` + model + `","input":[` + tc.input + `]}`)
+				req, opts := core.Request{Model: model, Payload: body}, core.Options{OriginalRequest: body, Stream: stream}
+				var err error
+				if stream {
+					_, err = m.ExecuteStream(t.Context(), []string{"codex"}, req, opts)
+				} else {
+					_, err = m.Execute(t.Context(), []string{"codex"}, req, opts)
+				}
+				if (err == nil) != tc.ok || len(e.bodies) != tc.attempts {
+					t.Fatalf("attempts=%d err=%v", len(e.bodies), err)
+				}
+				if tc.ok {
+					sent := ojson.Parse(e.bodies[1])
+					if sent.Get("input.1.output.0.text").String() != "clip" || sent.Get("input.1.output.1.text").String() != codexAudioOmitted || sent.Get("input.2.content.0.text").String() != "go on" {
+						t.Fatal(sent.Raw)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestOmitEarlierAudioKeepsTheNewestInput(t *testing.T) {
+	clip := `{"type":"input_audio","audio_url":"data:audio/wav;base64,YQ=="}`
+	for name, tc := range map[string]struct {
+		body    string
+		changed bool
+		left    int
+	}{
+		"parallel tool outputs are one input": {`{"input":[{"role":"user","content":[` + clip + `]},{"type":"function_call_output","output":[` + clip + `]},{"type":"function_call_output","output":"text"}]}`, true, 1},
+		"a new user message supersedes":       {`{"input":[{"role":"user","content":[` + clip + `]},{"role":"user","content":"never mind"}]}`, true, 0},
+		"chat messages":                       {`{"messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"YQ==","format":"wav"}}]},{"role":"assistant","content":"hi"},{"role":"user","content":"more"}]}`, true, 0},
+		"only the newest":                     {`{"input":[{"role":"user","content":[` + clip + `]}]}`, false, 1},
+	} {
+		got, changed := omitEarlierAudio([]byte(tc.body))
+		if changed != tc.changed || strings.Count(string(got), `"type":"input_audio"`) != tc.left {
+			t.Errorf("%s: changed=%v body=%s", name, changed, got)
+		}
+	}
+}

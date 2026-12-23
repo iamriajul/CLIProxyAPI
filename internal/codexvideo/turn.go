@@ -101,6 +101,7 @@ type Turn struct {
 	viewer Viewer
 	ref    string
 	frames []string
+	audio  []string
 }
 
 // Prepare checks the finalized business payload without restoring filtered fields.
@@ -111,9 +112,16 @@ func (t *Turn) Prepare(ctx context.Context, doc *ojson.Doc) error {
 		doc.Get("tools.0.type").String() != "function" || doc.Get("tools.0.name").String() != "video_read" {
 		return turnError{"video requires a model and the video_read function in the final payload"}
 	}
-	remaining := t.frames
+	remaining, sound := t.frames, t.audio
 	for _, item := range doc.Get("input").Array() {
 		for _, part := range item.Get("content").Array() {
+			if part.Get("type").String() == "input_audio" {
+				if item.Get("role").String() != "user" || len(sound) == 0 || part.Get("audio_url").String() != sound[0] {
+					return turnError{"video audio changed in the final payload"}
+				}
+				sound = sound[1:]
+				continue
+			}
 			if part.Get("type").String() != "input_image" {
 				continue
 			}
@@ -125,6 +133,9 @@ func (t *Turn) Prepare(ctx context.Context, doc *ojson.Doc) error {
 	}
 	if len(remaining) != 0 {
 		return turnError{"video frames missing from the final payload"}
+	}
+	if len(sound) != 0 {
+		return turnError{"video audio missing from the final payload"}
 	}
 	if t.ref == "" {
 		ref, err := t.viewer.Upload(ctx, File(ctx), model.String())
@@ -138,7 +149,12 @@ func (t *Turn) Prepare(ctx context.Context, doc *ojson.Doc) error {
 
 // Run uses normal Codex Responses inference for each turn. Never let a
 // failed read degrade into an answer based on the prompt alone.
-func Run(ctx context.Context, body []byte, v Viewer, infer func([]byte, *Turn) ([]byte, error)) (out []byte, errRun error) {
+func Run(ctx context.Context, body []byte, v Viewer, infer func([]byte, *Turn) ([]byte, error), options ...Options) (out []byte, errRun error) {
+	limits := Options{}.withDefaults()
+	if len(options) > 0 {
+		limits = options[0].withDefaults()
+	}
+	media, _ := v.(MediaViewer)
 	// Interceptors can rewrite the request after the caller-scoped lookup.
 	file := fileFromContext(ctx)
 	if id, matched, errRef := Reference(body); !matched || errRef != nil || len(file.data) == 0 || id != file.id {
@@ -154,7 +170,11 @@ func Run(ctx context.Context, body []byte, v Viewer, infer func([]byte, *Turn) (
 			}
 		}
 	}
-	if err := doc.SetRaw("tools", reader); err != nil {
+	tools := reader
+	if media != nil {
+		tools = limits.reader()
+	}
+	if err := doc.SetRaw("tools", tools); err != nil {
 		return nil, err
 	}
 	if err := doc.Set("parallel_tool_calls", false); err != nil {
@@ -175,11 +195,34 @@ func Run(ctx context.Context, body []byte, v Viewer, infer func([]byte, *Turn) (
 	totals := map[string]int64{}
 	var reads []map[string]any
 	var bytes int
-	for round := 0; round <= 4; round++ {
+	for round := 0; round <= limits.MaxReads; round++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		response, errInfer := infer(doc.Bytes(), turn)
+		if errInfer != nil && len(turn.audio) > 0 && AudioRejected(errInfer) {
+			// The account refused sound it advertised. Keep the frames already
+			// read and tell the model, rather than losing the whole request.
+			if err := turn.dropAudio(doc); err != nil {
+				return nil, err
+			}
+			for _, read := range reads {
+				rejectCoverageAudio(read)
+			}
+			if len(turn.frames) == 0 {
+				reads = nil // the model has seen nothing yet, so it must look
+				if round < limits.MaxReads {
+					if err := doc.Set("tool_choice", map[string]string{"type": "function", "name": "video_read"}); err != nil {
+						return nil, err
+					}
+				}
+			}
+			limits.Audio = false
+			if err := doc.SetRaw("tools", limits.reader()); err != nil {
+				return nil, err
+			}
+			response, errInfer = infer(doc.Bytes(), turn)
+		}
 		if errInfer != nil {
 			return nil, errInfer
 		}
@@ -210,7 +253,7 @@ func Run(ctx context.Context, body []byte, v Viewer, infer func([]byte, *Turn) (
 			call = item
 		}
 		if !call.Exists() {
-			if round == 0 || !result.Get("output").IsArray() {
+			if len(reads) == 0 || !result.Get("output").IsArray() {
 				return nil, turnError{"Codex did not inspect the video"}
 			}
 			final := ojson.NewDoc(response)
@@ -245,14 +288,43 @@ func Run(ctx context.Context, body []byte, v Viewer, infer func([]byte, *Turn) (
 		args := ojson.ParseBytes(rawArgs)
 		start, end, fps := args.Get("start").Float(), args.Get("end").Float(), args.Get("fps").Float()
 		callID := call.Get("call_id").String()
-		if round == 4 || callID == "" || args.Get("start").Type != ojson.Number || args.Get("end").Type != ojson.Number || args.Get("fps").Type != ojson.Number || !(start >= 0 && start < end && end <= 36000 && fps >= 0.01 && fps <= 60 && math.Ceil((end-start)*fps) <= 12) {
+		if round == limits.MaxReads || callID == "" || args.Get("start").Type != ojson.Number || args.Get("end").Type != ojson.Number || args.Get("fps").Type != ojson.Number {
 			return nil, turnError{"invalid video read or sample limit exceeded"}
 		}
-		images, errView := v.View(ctx, turn.ref, start, end, fps)
-		if errView != nil || len(images) == 0 || len(images) > 12 {
-			return nil, videoFailure(ctx, errView)
+		left := limits.MaxReads - 1 - round
+		var got Media
+		var note string
+		if media != nil {
+			request := limits.request(args, start, end, fps)
+			request.MaxBytes = limits.MaxMediaBytes - bytes
+			var refused windowError
+			refused.reason = request.refusal()
+			if refused.reason == "" {
+				var errRead error
+				if got, errRead = media.Read(ctx, turn.ref, request); errRead != nil && !errors.As(errRead, &refused) {
+					return nil, videoFailure(ctx, errRead)
+				}
+			}
+			if refused.reason != "" {
+				// Only this window failed. An answer still needs a successful read.
+				got, note = Media{}, refused.reason
+			} else {
+				note = got.describe(request)
+				reads = append(reads, request.item(callID, got))
+			}
+			note = fmt.Sprintf("%s %d further reads available.", note, left)
+		} else {
+			if !(start >= 0 && start < end && end <= 36000 && fps >= 0.01 && fps <= 60 && math.Ceil((end-start)*fps) <= 12) {
+				return nil, turnError{"invalid video read or sample limit exceeded"}
+			}
+			images, errView := v.View(ctx, turn.ref, start, end, fps)
+			if errView != nil || len(images) == 0 || len(images) > 12 {
+				return nil, videoFailure(ctx, errView)
+			}
+			got.Frames = images
+			note = fmt.Sprintf("%d frames follow in order for [%g, %g) seconds at %g fps. %d further reads available.", len(images), start, end, fps, left)
+			reads = append(reads, map[string]any{"type": "video_read_call", "id": "vrc_" + callID, "call_id": callID, "status": "completed", "execution": "server", "start_seconds": start, "end_seconds": end, "modalities": []string{"frames"}, "frames": map[string]any{"fps": fps}})
 		}
-		reads = append(reads, map[string]any{"type": "video_read_call", "id": "vrc_" + callID, "call_id": callID, "status": "completed", "execution": "server", "start_seconds": start, "end_seconds": end, "modalities": []string{"frames"}, "frames": map[string]any{"fps": fps}})
 		// Replay the round in order like Codex CLI does with store=false:
 		// without upstream item ids, keeping reasoning only when it carries
 		// encrypted_content that the next round can use.
@@ -268,23 +340,30 @@ func Run(ctx context.Context, body []byte, v Viewer, infer func([]byte, *Turn) (
 				return nil, err
 			}
 		}
-		if err := doc.Set("input.-1", map[string]string{"type": "function_call_output", "call_id": callID, "output": fmt.Sprintf("%d frames follow in order for [%g, %g) seconds at %g fps. %d further reads available.", len(images), start, end, fps, 3-round)}); err != nil {
+		if err := doc.Set("input.-1", map[string]string{"type": "function_call_output", "call_id": callID, "output": note}); err != nil {
 			return nil, err
 		}
-		parts := make([]map[string]string, 0, len(images))
-		for _, img := range images {
+		parts := make([]map[string]string, 0, len(got.Frames)+len(got.Audio))
+		for _, img := range got.Frames {
 			bytes += len(img)
-			if bytes > 16<<20 {
+			if bytes > limits.MaxMediaBytes+mediaURLSlack {
 				return nil, turnError{"video frame budget exceeded"}
 			}
 			turn.frames = append(turn.frames, img)
 			parts = append(parts, map[string]string{"type": "input_image", "image_url": img})
 		}
-		if err := doc.Set("input.-1", map[string]any{"role": "user", "content": parts}); err != nil {
-			return nil, err
+		for _, clip := range got.Audio {
+			bytes += len(clip)
+			turn.audio = append(turn.audio, clip)
+			parts = append(parts, map[string]string{"type": "input_audio", "audio_url": clip})
+		}
+		if len(parts) > 0 {
+			if err := doc.Set("input.-1", map[string]any{"role": "user", "content": parts}); err != nil {
+				return nil, err
+			}
 		}
 		choice := "auto"
-		if round == 3 {
+		if round == limits.MaxReads-1 {
 			choice = "none"
 		}
 		if err := doc.Set("tool_choice", choice); err != nil {

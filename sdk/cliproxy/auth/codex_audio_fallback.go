@@ -1,0 +1,89 @@
+package auth
+
+import (
+	"context"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/MoeForge/moego/ojson"
+	"github.com/router-for-me/CLIProxyAPI/v8/internal/codexvideo"
+	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/executor"
+	log "github.com/sirupsen/logrus"
+)
+
+const codexAudioOmitted = "[Audio omitted: the upstream refused audio input. Its content is unknown.]"
+
+type codexAudioFallbackKey struct{}
+
+// withCodexAudioFallback runs an execution and, when every eligible Codex
+// credential refused audio input, repeats it once without the audio of earlier
+// turns. Otherwise one refused clip would fail every later turn of the thread.
+func withCodexAudioFallback[T any](ctx context.Context, req cliproxyexecutor.Request, opts cliproxyexecutor.Options, run func(context.Context, cliproxyexecutor.Request, cliproxyexecutor.Options) (T, error)) (T, error) {
+	ctx = context.WithValue(ctx, codexAudioFallbackKey{}, true)
+	result, err := run(ctx, req, opts)
+	if err == nil || ctx.Err() != nil || !codexvideo.AudioRejected(err) {
+		return result, err
+	}
+	payload, changed := omitEarlierAudio(req.Payload)
+	if !changed {
+		return result, err
+	}
+	req.Payload = payload
+	if len(opts.OriginalRequest) > 0 {
+		opts.OriginalRequest, _ = omitEarlierAudio(opts.OriginalRequest)
+	}
+	log.WithField("model", req.Model).Warn("codex refused audio input; retrying without the audio of earlier turns")
+	return run(ctx, req, opts)
+}
+
+func (m *Manager) codexAudioFallbackEnabled(ctx context.Context, providers []string) bool {
+	if m == nil || ctx.Value(codexAudioFallbackKey{}) != nil || !slices.Contains(providers, "codex") {
+		return false
+	}
+	cfg, _ := m.runtimeConfig.Load().(*internalconfig.Config)
+	return cfg != nil && cfg.Codex.AudioRejectionFallback
+}
+
+// omitEarlierAudio replaces the audio of all but the newest input with a note.
+// The newest input is the last user message, or the trailing tool outputs.
+// Dropping audio there would answer a question the model never heard.
+func omitEarlierAudio(body []byte) ([]byte, bool) {
+	doc := ojson.NewDoc(body)
+	const audio = "input_audio"
+	list, text := "input", "input_text"
+	if doc.Get("messages").IsArray() {
+		list, text = "messages", "text"
+	}
+	items := doc.Get(list).Array()
+	newest := len(items) - 1
+	for newest > 0 && isToolOutput(items[newest]) && isToolOutput(items[newest-1]) {
+		newest--
+	}
+	changed := false
+	for i := 0; i < newest; i++ {
+		if !strings.Contains(items[i].Raw, audio) {
+			continue
+		}
+		for _, field := range []string{"content", "output"} {
+			for j, part := range items[i].Get(field).Array() {
+				if part.Get("type").String() != audio {
+					continue
+				}
+				path := list + "." + strconv.Itoa(i) + "." + field + "." + strconv.Itoa(j)
+				if doc.Set(path, map[string]string{"type": text, "text": codexAudioOmitted}) == nil {
+					changed = true
+				}
+			}
+		}
+	}
+	if !changed {
+		return body, false
+	}
+	return doc.Bytes(), true
+}
+
+func isToolOutput(item ojson.Result) bool {
+	return strings.HasSuffix(item.Get("type").String(), "_call_output") || item.Get("role").String() == "tool"
+}
