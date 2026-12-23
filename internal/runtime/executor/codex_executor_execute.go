@@ -138,7 +138,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		turn, errTurn := e.executeTurn(ctx, auth, req, opts, video)
 		resp = turn
 		return turn.Payload, errTurn
-	})
+	}, e.codexVideoOptions(req.Model))
 	if err != nil {
 		return cliproxyexecutor.Response{}, err
 	}
