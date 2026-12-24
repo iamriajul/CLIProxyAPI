@@ -161,7 +161,7 @@ func (e *OpenCodeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth,
 		return resp, fmt.Errorf("opencode executor: failed to set model in payload: %w", err)
 	}
 
-	body, err = helps.ApplyRequestThinking(body, req, opts, from.String(), "opencode", e.Identifier())
+	body, err = helps.ApplyRequestThinkingContext(ctx, body, req, opts, from.String(), "opencode", e.Identifier())
 	if err != nil {
 		return resp, err
 	}
@@ -275,7 +275,7 @@ func (e *OpenCodeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth
 		return nil, fmt.Errorf("opencode executor: failed to set model in payload: %w", err)
 	}
 
-	body, err = helps.ApplyRequestThinking(body, req, opts, from.String(), "opencode", e.Identifier())
+	body, err = helps.ApplyRequestThinkingContext(ctx, body, req, opts, from.String(), "opencode", e.Identifier())
 	if err != nil {
 		return nil, err
 	}
@@ -406,7 +406,7 @@ func (e *OpenCodeExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.A
 	// provider) so counts cannot diverge from the payload actually sent.
 	translated := helps.TranslateRequestWithCodexMultiAgentV2(ctx, opts.Headers, e.cfg, from, to, baseModel, bytes.Clone(req.Payload), false)
 
-	translated, err := helps.ApplyRequestThinking(translated, req, opts, from.String(), "opencode", e.Identifier())
+	translated, err := helps.ApplyRequestThinkingContext(ctx, translated, req, opts, from.String(), "opencode", e.Identifier())
 	if err != nil {
 		return cliproxyexecutor.Response{}, err
 	}
@@ -816,7 +816,7 @@ func (e *OpenCodeExecutor) executeResponses(ctx context.Context, auth *cliproxya
 	body = helps.SetBoolIfDifferent(body, "stream", false)
 
 	var errThinking error
-	body, errThinking = helps.ApplyRequestThinking(body, req, opts, opts.SourceFormat.String(), sdktranslator.FormatCodex.String(), e.Identifier())
+	body, errThinking = helps.ApplyRequestThinkingContext(ctx, body, req, opts, opts.SourceFormat.String(), sdktranslator.FormatCodex.String(), e.Identifier())
 	if errThinking != nil {
 		return resp, errThinking
 	}
@@ -941,7 +941,7 @@ func (e *OpenCodeExecutor) executeResponsesStream(ctx context.Context, auth *cli
 
 	body = helps.SetBoolIfDifferent(body, "stream", true)
 	var errThinking error
-	body, errThinking = helps.ApplyRequestThinking(body, req, opts, opts.SourceFormat.String(), sdktranslator.FormatCodex.String(), e.Identifier())
+	body, errThinking = helps.ApplyRequestThinkingContext(ctx, body, req, opts, opts.SourceFormat.String(), sdktranslator.FormatCodex.String(), e.Identifier())
 	if errThinking != nil {
 		return nil, errThinking
 	}
