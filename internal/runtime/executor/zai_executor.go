@@ -131,7 +131,7 @@ func (e *ZaiExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req 
 		return resp, fmt.Errorf("zai executor: failed to set model in payload: %w", err)
 	}
 
-	body, err = helps.ApplyRequestThinking(body, req, opts, from.String(), "zai", e.Identifier())
+	body, err = helps.ApplyRequestThinkingContext(ctx, body, req, opts, from.String(), "zai", e.Identifier())
 	if err != nil {
 		return resp, err
 	}
@@ -241,7 +241,7 @@ func (e *ZaiExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth
 		return nil, fmt.Errorf("zai executor: failed to set model in payload: %w", err)
 	}
 
-	body, err = helps.ApplyRequestThinking(body, req, opts, from.String(), "zai", e.Identifier())
+	body, err = helps.ApplyRequestThinkingContext(ctx, body, req, opts, from.String(), "zai", e.Identifier())
 	if err != nil {
 		return nil, err
 	}
@@ -371,7 +371,7 @@ func (e *ZaiExecutor) executeResponses(ctx context.Context, auth *cliproxyauth.A
 	}
 	body = helps.SetBoolIfDifferent(body, "stream", false)
 
-	body, err = helps.ApplyRequestThinking(body, req, opts, opts.SourceFormat.String(), to.String(), e.Identifier())
+	body, err = helps.ApplyRequestThinkingContext(ctx, body, req, opts, opts.SourceFormat.String(), to.String(), e.Identifier())
 	if err != nil {
 		return resp, err
 	}
@@ -470,7 +470,7 @@ func (e *ZaiExecutor) executeResponsesStream(ctx context.Context, auth *cliproxy
 	}
 	body = helps.SetBoolIfDifferent(body, "stream", true)
 
-	body, err = helps.ApplyRequestThinking(body, req, opts, from.String(), to.String(), e.Identifier())
+	body, err = helps.ApplyRequestThinkingContext(ctx, body, req, opts, from.String(), to.String(), e.Identifier())
 	if err != nil {
 		return nil, err
 	}
@@ -589,7 +589,7 @@ func (e *ZaiExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.Auth, 
 	isCompat := helps.APIKeyModelIsCompat(req)
 	translated := helps.TranslateRequestWithAPIKeyModelCompatibility(ctx, opts.Headers, e.cfg, from, to, baseModel, req.Payload, false, isCompat)
 
-	translated, err := helps.ApplyRequestThinking(translated, req, opts, from.String(), to.String(), e.Identifier())
+	translated, err := helps.ApplyRequestThinkingContext(ctx, translated, req, opts, from.String(), to.String(), e.Identifier())
 	if err != nil {
 		return cliproxyexecutor.Response{}, err
 	}
@@ -658,7 +658,7 @@ func (e *ZaiExecutor) executeClaude(ctx context.Context, auth *cliproxyauth.Auth
 	}
 	body = helps.SetBoolIfDifferent(body, "stream", false)
 
-	body, err = helps.ApplyRequestThinking(body, req, opts, from.String(), "claude", e.Identifier())
+	body, err = helps.ApplyRequestThinkingContext(ctx, body, req, opts, from.String(), "claude", e.Identifier())
 	if err != nil {
 		return resp, err
 	}
@@ -763,7 +763,7 @@ func (e *ZaiExecutor) executeClaudeStream(ctx context.Context, auth *cliproxyaut
 	}
 	body = helps.SetBoolIfDifferent(body, "stream", true)
 
-	body, err = helps.ApplyRequestThinking(body, req, opts, from.String(), "claude", e.Identifier())
+	body, err = helps.ApplyRequestThinkingContext(ctx, body, req, opts, from.String(), "claude", e.Identifier())
 	if err != nil {
 		return nil, err
 	}
@@ -906,7 +906,7 @@ func (e *ZaiExecutor) countClaudeTokens(ctx context.Context, auth *cliproxyauth.
 	to := sdktranslator.FromString("claude")
 	translated := helps.TranslateRequestWithCodexMultiAgentV2(ctx, opts.Headers, e.cfg, from, to, baseModel, bytes.Clone(req.Payload), false)
 
-	translated, err := helps.ApplyRequestThinking(translated, req, opts, from.String(), "claude", e.Identifier())
+	translated, err := helps.ApplyRequestThinkingContext(ctx, translated, req, opts, from.String(), "claude", e.Identifier())
 	if err != nil {
 		return cliproxyexecutor.Response{}, err
 	}
