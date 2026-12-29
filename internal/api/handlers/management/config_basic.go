@@ -1,6 +1,7 @@
 package management
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/util"
 	sdkconfig "github.com/router-for-me/CLIProxyAPI/v8/sdk/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 	log "github.com/sirupsen/logrus"
 	"gopkg.in/yaml.v3"
 )
@@ -363,11 +365,66 @@ func (h *Handler) PutRoutingStrategy(c *gin.Context) {
 // Proxy URL
 func (h *Handler) GetProxyURL(c *gin.Context) { c.JSON(200, gin.H{"proxy-url": h.cfg.ProxyURL}) }
 func (h *Handler) PutProxyURL(c *gin.Context) {
-	h.updateStringField(c, func(v string) { h.cfg.ProxyURL = v })
+	var body struct {
+		Value *string `json:"value"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || body.Value == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid body"})
+		return
+	}
+	// An unusable value would be ignored and every request would go out directly.
+	if _, err := proxyutil.Parse(*body.Value); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid proxy-url", "message": err.Error()})
+		return
+	}
+	h.applyProxyURL(c, *body.Value)
 }
-func (h *Handler) DeleteProxyURL(c *gin.Context) {
+func (h *Handler) DeleteProxyURL(c *gin.Context) { h.applyProxyURL(c, "") }
+
+// configReloadWait bounds how long an answer waits for the running service.
+var configReloadWait = 20 * time.Second
+
+// waitForConfigReload is reloadConfigAfterManagementSave with an end to the wait. A
+// reload that takes longer goes on, because stopping it halfway leaves a mixed state.
+func (h *Handler) waitForConfigReload(ctx context.Context, snapshot configReloadSnapshot) error {
+	done := make(chan error, 1)
+	go func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				log.WithField("panic", recovered).Error("management: config reload panicked")
+				done <- errors.New("the reload failed")
+			}
+		}()
+		done <- h.reloadConfigAfterManagementSave(ctx, snapshot)
+	}()
+	timer := time.NewTimer(configReloadWait)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-timer.C:
+		return fmt.Errorf("the reload did not finish within %s and may still finish later", configReloadWait)
+	}
+}
+
+// applyProxyURL answers only once the running service uses the saved value, because
+// callers send their next request right after the answer.
+func (h *Handler) applyProxyURL(c *gin.Context, value string) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.cfg.ProxyURL = ""
-	h.persistLocked(c)
+	next := h.cfg.CloneForRuntime()
+	next.ProxyURL = value
+	if err := config.SaveConfigPreserveComments(h.configFilePath, next, c.GetBool(ConfigV8ContextKey)); err != nil {
+		h.mu.Unlock()
+		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("failed to save config: %v", err)})
+		return
+	}
+	h.cfg = next
+	snapshot := h.reloadSnapshotConfigLocked()
+	h.mu.Unlock()
+	if err := h.waitForConfigReload(context.WithoutCancel(c.Request.Context()), snapshot); err != nil {
+		log.Errorf("proxy-url was saved but not applied: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "saved_not_applied", "message": fmt.Sprintf("proxy-url was saved but not applied: %v", err)})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }

@@ -27,7 +27,7 @@ type serverOptionConfig struct {
 	postAuthHook          auth.PostAuthHook
 	postAuthPersistHook   auth.PostAuthHook
 	pluginHost            *pluginhost.Host
-	configReloadHook      func(context.Context, *config.Config)
+	configReloadHook      func(context.Context, *config.Config) error
 	exampleAPIKeySafeMode bool
 }
 
@@ -136,7 +136,8 @@ func WithPluginHost(host *pluginhost.Host) ServerOption {
 }
 
 // WithConfigReloadHook registers a callback used after management saves config changes.
-func WithConfigReloadHook(hook func(context.Context, *config.Config)) ServerOption {
+// Its error tells that the running service does not use the saved config.
+func WithConfigReloadHook(hook func(context.Context, *config.Config) error) ServerOption {
 	return func(cfg *serverOptionConfig) {
 		cfg.configReloadHook = hook
 	}

@@ -24,7 +24,7 @@ func (h *BaseAPIHandler) websearchConfigFor(opts coreexecutor.Options, providers
 		if strings.TrimSpace(opts.ProxyURL) != "" {
 			cfg.ProxyURL = opts.ProxyURL
 		} else {
-			cfg.ProxyURL = h.Cfg.ProxyURL
+			cfg.GlobalProxyURL = h.Cfg.ProxyURL
 		}
 	}
 	// An operator who logged in to a model provider gets grounded search
