@@ -198,3 +198,12 @@ func TestImportClaudeTokenRefusals(t *testing.T) {
 		})
 	}
 }
+
+func TestImportClaudeTokenDirect(t *testing.T) {
+	_, proxyURL := installFakeClaudeProfile(t, http.StatusForbidden, scopeRefusal)
+	f := newFlowHarness(t, nil)
+	code, imported := f.do(http.MethodPost, claudeImportURL, `{"token":"`+fakeSetupToken+`","proxy_url":"direct"}`)
+	if code != http.StatusOK || *proxyURL != "direct" || f.saved()[fmt.Sprint(imported["file"])]["proxy_url"] != "direct" {
+		t.Fatalf("import = %d %v, checked through %q, saved %v", code, imported, *proxyURL, f.saved())
+	}
+}

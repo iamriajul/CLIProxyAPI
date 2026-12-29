@@ -2,10 +2,12 @@ package cliproxy
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
 
+	internalconfig "github.com/router-for-me/CLIProxyAPI/v8/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/runtime/executor/helps"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/watcher/synthesizer"
@@ -282,7 +284,11 @@ func (s *Service) applyConfigRuntime(ctx context.Context, commit configCommit, s
 	if ctx.Err() == nil && s.hooks.OnConfigApplied != nil {
 		s.hooks.OnConfigApplied(s, cfg)
 	}
-	return ctx.Err() == nil
+	if ctx.Err() != nil {
+		return false
+	}
+	s.appliedConfigHash = cfg.SourceHash
+	return true
 }
 
 func (s *Service) applyManagerConfig(ctx context.Context, commit configCommit) bool {
@@ -342,6 +348,42 @@ func (s *Service) reloadConfigFromWatcher() bool {
 		return false
 	}
 	return w.ReloadConfigIfChanged()
+}
+
+// applySavedConfig reloads the config file and reports whether the runtime then uses
+// it. It compares the outcome, because a reload can end early in many places (an
+// unreadable file, a refused value, a newer update) and none of them returns a result.
+func (s *Service) applySavedConfig(ctx context.Context) error {
+	if s.currentWatcher() == nil {
+		return errors.New("the config file is not being watched")
+	}
+	// The file can change while it is read, for example when loading rewrites it.
+	for range 3 {
+		data, errRead := internalconfig.ReadConfigFile(s.configPath)
+		if errRead != nil {
+			return errRead
+		}
+		saved := internalconfig.ComputeSourceHash(data)
+		s.reloadConfigFromWatcher()
+		if s.runsConfig(saved) {
+			return nil
+		}
+		// The watcher does not load the same bytes twice, so finish here what an
+		// overtaken or interrupted update left committed but not in use.
+		s.configUpdateMu.Lock()
+		commit := configCommit{cfg: s.currentConfig(), sequence: s.configSequence}
+		s.configUpdateMu.Unlock()
+		if commit.cfg != nil && commit.cfg.SourceHash == saved && s.applyConfigRuntime(ctx, commit, false) {
+			return nil
+		}
+	}
+	return errors.New("the service still runs with the previous config")
+}
+
+func (s *Service) runsConfig(sourceHash string) bool {
+	s.configRuntimeMu.Lock()
+	defer s.configRuntimeMu.Unlock()
+	return s.appliedConfigHash == sourceHash
 }
 
 func (s *Service) registerConfigAPIKeyAuths(ctx context.Context, cfg *config.Config) {

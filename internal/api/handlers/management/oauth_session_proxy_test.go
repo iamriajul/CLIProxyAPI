@@ -291,8 +291,6 @@ func TestStartOAuthV8RejectsInvalidOrQueryProxyURL(t *testing.T) {
 		"http://127.0.0.1:0",
 		"http://127.0.0.1:",
 		"socks5://127.0.0.1",
-		"direct",
-		"none",
 	}
 	for _, badProxy := range invalidProxies {
 		body, _ := json.Marshal(map[string]any{
@@ -1342,5 +1340,67 @@ func TestStartOAuthV8WithoutProxyPreservesDefaultBehaviorAndPersistedProxyRefres
 	}
 	if proxyHits.Load() != hitsAfterLogin+1 || directHits.Load() != 1 {
 		t.Fatalf("expected production RefreshAuth to route via persisted proxy: proxyHits=%d (want %d), directHits=%d (want 1)", proxyHits.Load(), hitsAfterLogin+1, directHits.Load())
+	}
+}
+
+func TestASignInCanBeDirect(t *testing.T) {
+	for _, raw := range []string{"direct", "none"} {
+		if got, err := validateOAuthSessionProxyURL(raw); err != nil || got == "" {
+			t.Errorf("%q = %q, %v; want it kept, so the sign-in passes the global proxy by", raw, got, err)
+		}
+	}
+}
+
+// With a dead global proxy, an account that asks for no proxy can still sign in.
+func TestStartOAuthV8DirectPassesTheGlobalProxyBy(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"email":"direct@example.test"}`))
+	}))
+	defer upstream.Close()
+	originalFactory := newCodexOAuthService
+	newCodexOAuthService = func(cfg *config.Config) codexOAuthService {
+		return &proxyTestCodexOAuthService{client: util.SetProxy(&cfg.SDKConfig, &http.Client{}), tokenURL: upstream.URL}
+	}
+	defer func() { newCodexOAuthService = originalFactory }()
+
+	for proxyURL, want := range map[string]string{"direct": "ok", "none": "ok", "": "error"} {
+		t.Run("proxy_url="+proxyURL, func(t *testing.T) {
+			authDir := t.TempDir()
+			h := NewHandlerWithoutConfigFilePath(&config.Config{AuthDir: authDir, SDKConfig: config.SDKConfig{ProxyURL: "http://127.0.0.1:1"}}, nil)
+			router := gin.New()
+			router.POST("/auth-url", h.StartOAuthV8)
+			router.GET("/status", h.GetAuthStatus)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/auth-url", strings.NewReader(`{"provider":"codex","proxy_url":"`+proxyURL+`"}`)))
+			var start struct {
+				State string `json:"state"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &start); err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("start = %d %s", rec.Code, rec.Body)
+			}
+			t.Cleanup(func() { CancelOAuthSession(start.State) })
+			if _, err := WriteOAuthCallbackFileForPendingSession(authDir, "codex", start.State, "code", ""); err != nil {
+				t.Fatal(err)
+			}
+			if status := waitForOAuthStatus(t, router, start.State); status.Status != want {
+				t.Fatalf("status = %#v, want %s", status, want)
+			}
+			files, _ := filepath.Glob(filepath.Join(authDir, "*.json"))
+			if want == "error" {
+				if len(files) != 0 {
+					t.Fatalf("saved %v after a failed sign-in", files)
+				}
+				return
+			}
+			if len(files) != 1 {
+				t.Fatalf("saved %v, want one credential", files)
+			}
+			raw, _ := os.ReadFile(files[0])
+			var saved map[string]any
+			if err := json.Unmarshal(raw, &saved); err != nil || saved["proxy_url"] != proxyURL {
+				t.Fatalf("saved proxy_url = %v, %v; want %q", saved["proxy_url"], err, proxyURL)
+			}
+		})
 	}
 }

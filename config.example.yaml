@@ -395,7 +395,8 @@ web-search:
   # Self-hosted SearXNG endpoint (or SEARXNG_ENDPOINT). Optional auth via
   # SEARXNG_TOKEN or SEARXNG_USERNAME + SEARXNG_PASSWORD.
   # searxng-endpoint: "http://127.0.0.1:8888"
-  # Proxy for search transports; empty honors ProxyFromEnvironment.
+  # Proxy for every search service, or "direct". Empty uses requests.proxy-url, except for
+  # hosts on a private network, and ProxyFromEnvironment when that is empty too.
   # proxy-url: ""
 
 # Shared request/response behavior.
