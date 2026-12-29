@@ -166,6 +166,9 @@ type tokenResponse struct {
 		UUID         string `json:"uuid"`
 		EmailAddress string `json:"email_address"`
 	} `json:"account"`
+
+	// RefreshTokenExpiresIn is optional; see loginEnd.
+	RefreshTokenExpiresIn json.RawMessage `json:"refresh_token_expires_in"`
 }
 
 // authorizationCodeExchangeRequest is the authorization-code exchange body.
@@ -448,6 +451,7 @@ func (o *ClaudeAuth) ExchangeCodeForTokens(ctx context.Context, code, state stri
 	}
 	applyClaudeOAuthAxiosHeaders(req)
 
+	requestedAt := time.Now()
 	resp, err := o.httpClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("token exchange request failed: %w", err)
@@ -491,6 +495,7 @@ func (o *ClaudeAuth) ExchangeCodeForTokens(ctx context.Context, code, state stri
 		RateLimitTier:    strings.TrimSpace(tokenResp.Organization.RateLimitTier),
 		Expire:           time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339),
 	}
+	tokenData.RefreshTokenExpiresAt = loginEnd(requestedAt, tokenResp.RefreshTokenExpiresIn)
 
 	// Replay the native login companion lookups and let the profile response win
 	// where it carries identity the token response omitted.
@@ -603,6 +608,7 @@ func (o *ClaudeAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken
 	}
 	applyClaudeOAuthAxiosHeaders(req)
 
+	requestedAt := time.Now()
 	resp, err := o.httpClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("token refresh request failed: %w", err)
@@ -652,6 +658,7 @@ func (o *ClaudeAuth) refreshTokensSingleFlight(ctx context.Context, refreshToken
 		RateLimitTier:    strings.TrimSpace(tokenResp.Organization.RateLimitTier),
 		Expire:           time.Now().Add(time.Duration(tokenResp.ExpiresIn) * time.Second).Format(time.RFC3339),
 	}
+	tokenData.RefreshTokenExpiresAt = loginEnd(requestedAt, tokenResp.RefreshTokenExpiresIn)
 	profile, errProfile := o.FetchOAuthProfile(ctx, tokenResp.AccessToken)
 	if errProfile != nil {
 		log.Warnf("fetch Claude OAuth profile after refresh: %v", errProfile)
@@ -700,6 +707,7 @@ func (o *ClaudeAuth) CreateTokenStorage(bundle *ClaudeAuthBundle) *ClaudeTokenSt
 		DeviceIDs:        append([]string(nil), bundle.DeviceIDs...),
 		Expire:           bundle.TokenData.Expire,
 	}
+	storage.RefreshTokenExpiresAt = bundle.TokenData.RefreshTokenExpiresAt
 
 	return storage
 }
@@ -790,6 +798,9 @@ func (o *ClaudeAuth) UpdateTokenStorage(storage *ClaudeTokenStorage, tokenData *
 		}
 	}
 	storage.Expire = tokenData.Expire
+	if tokenData.RefreshTokenExpiresAt != "" {
+		storage.RefreshTokenExpiresAt = tokenData.RefreshTokenExpiresAt
+	}
 }
 
 // SetHTTPClient supplies a host-owned credential acquisition client.

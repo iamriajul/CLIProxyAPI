@@ -35,6 +35,7 @@ import (
 )
 
 type flowHarness struct {
+	handler *Handler
 	t       *testing.T
 	router  *gin.Engine
 	authDir string
@@ -72,6 +73,7 @@ func newFlowHarness(t *testing.T, existing map[string]map[string]any) *flowHarne
 	router.DELETE("/v8/management/oauth/session", h.CancelAuthSession)
 	router.POST("/v8/management/oauth/import", h.ImportOAuthV8)
 	router.GET("/v8/management/credentials", func(c *gin.Context) { c.Set(ConfigV8ContextKey, true) }, h.ListAuthFiles)
+	router.GET("/v0/management/auth-files", h.ListAuthFiles)
 	router.GET("/v0/management/codex-auth-url", h.RequestCodexToken)
 	router.GET("/v0/management/anthropic-auth-url", h.RequestAnthropicToken)
 	router.GET("/v0/management/antigravity-auth-url", h.RequestAntigravityToken)
@@ -85,7 +87,7 @@ func newFlowHarness(t *testing.T, existing map[string]map[string]any) *flowHarne
 		log.SetOutput(os.Stderr)
 		log.SetLevel(previousLevel)
 	})
-	return &flowHarness{t: t, router: router, authDir: authDir, logs: logs, realTime: time.Now().Round(0)}
+	return &flowHarness{handler: h, t: t, router: router, authDir: authDir, logs: logs, realTime: time.Now().Round(0)}
 }
 
 // enterBubble moves the bubble's clock, which starts in 2000, to the real time.
@@ -449,6 +451,9 @@ type fakeManualProvider struct {
 	client         *http.Client
 	googleExchange url.Values
 	accountTracks  []string
+
+	// claudeLoginEnd is an optional field of Claude's token answer.
+	claudeLoginEnd string
 }
 
 func (p *fakeManualProvider) exchange(code, redirectURI string) bool {
@@ -502,7 +507,7 @@ func installFakeManualProvider(t *testing.T) *fakeManualProvider {
 			if !provider.exchange(fields["code"], fields["redirect_uri"]) {
 				return jsonResponse(400, `{"error":"invalid_grant","error_description":"Invalid 'code' in request."}`), nil
 			}
-			return jsonResponse(200, `{"access_token":"sk-ant-oat01-fake-access","refresh_token":"fake-refresh","expires_in":28800,"organization":{"uuid":"org-1"},"account":{"uuid":"account-1","email_address":"user@example.test"}}`), nil
+			return jsonResponse(200, `{"access_token":"sk-ant-oat01-fake-access","refresh_token":"fake-refresh","expires_in":28800,`+provider.claudeLoginEnd+`"organization":{"uuid":"org-1"},"account":{"uuid":"account-1","email_address":"user@example.test"}}`), nil
 		case claude.ProfileURL:
 			return jsonResponse(200, `{"account":{"uuid":"account-1","email":"user@example.test"},"organization":{"uuid":"org-1"}}`), nil
 		case claude.RolesURL:

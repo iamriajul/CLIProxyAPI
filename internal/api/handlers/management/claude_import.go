@@ -105,6 +105,7 @@ func (h *Handler) ImportClaudeToken(c *gin.Context) {
 	response := gin.H{"status": "ok", "auth_file": savedPath, "file": fileName, "label": label, "long_lived": true}
 	if expired != "" {
 		response["expires_at"] = expired
+		response[claude.RefreshTokenExpiresAtMetadataKey] = expired
 	}
 	c.JSON(http.StatusOK, response)
 }

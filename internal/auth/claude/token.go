@@ -56,6 +56,9 @@ type ClaudeTokenStorage struct {
 	// Expire is the timestamp when the current access token expires.
 	Expire string `json:"expired"`
 
+	// RefreshTokenExpiresAt is when the login ends (RFC 3339, UTC). Empty when unknown.
+	RefreshTokenExpiresAt string `json:"refresh_token_expires_at,omitempty"`
+
 	// Metadata holds arbitrary key-value pairs injected via hooks.
 	// It is not exported to JSON directly to allow flattening during serialization.
 	Metadata map[string]any `json:"-"`

@@ -480,6 +480,14 @@ func (h *Handler) listAuthFilesFromDisk(c *gin.Context, pagination authFilesPagi
 			if requestRetry, okRetry := authFileRequestRetryFromJSON(data); okRetry {
 				fileData["request_retry"] = requestRetry
 			}
+			if strings.EqualFold(strings.TrimSpace(typeValue), "claude") {
+				var metadata map[string]any
+				if errMetadata := json.Unmarshal(data, &metadata); errMetadata == nil {
+					if end := authClaudeLoginEnd(&coreauth.Auth{Provider: "claude", Metadata: metadata}); end != "" {
+						fileData[claude.RefreshTokenExpiresAtMetadataKey] = end
+					}
+				}
+			}
 			// Expose optional Claude plan metadata on the maintained v8 surface only.
 			if isV8 && strings.EqualFold(strings.TrimSpace(typeValue), "claude") {
 				if orgType := fields[7]; orgType.Exists() && orgType.Type == ojson.String {
@@ -899,6 +907,9 @@ func (h *Handler) buildAuthFileEntryLocked(auth *coreauth.Auth, quota authFileQu
 			entry["siwc_expires_at"] = expiry.UTC().Format(time.RFC3339)
 		}
 	}
+	if end := authClaudeLoginEnd(auth); end != "" {
+		entry[claude.RefreshTokenExpiresAtMetadataKey] = end
+	}
 	if coreauth.IsClaudeSetupToken(auth) {
 		entry["long_lived"] = true
 		entry["supports_quota"] = false
@@ -1002,6 +1013,19 @@ func authClaudePlanMetadata(auth *coreauth.Auth) (string, string) {
 		}
 	}
 	return orgType, rateLimitTier
+}
+
+// authClaudeLoginEnd returns when a Claude account must sign in again, or "" when that is
+// unknown. A long-lived token is its own login, so its end is the login's end.
+func authClaudeLoginEnd(auth *coreauth.Auth) string {
+	if auth == nil || !strings.EqualFold(strings.TrimSpace(auth.Provider), "claude") {
+		return ""
+	}
+	key := claude.RefreshTokenExpiresAtMetadataKey
+	if coreauth.IsClaudeSetupToken(auth) {
+		key = "expired"
+	}
+	return claude.NormalizeLoginEnd(claude.ReadMetadataString(&auth.Metadata, key))
 }
 
 func authOAuthProvider(auth *coreauth.Auth) string {
