@@ -33,6 +33,8 @@ type ClaudeTokenData struct {
 	ProfileResolved bool `json:"-"`
 	// Expire is the timestamp of the token expiry.
 	Expire string `json:"expired"`
+	// RefreshTokenExpiresAt is when the login ends (RFC 3339, UTC). Empty when unknown.
+	RefreshTokenExpiresAt string `json:"refresh_token_expires_at,omitempty"`
 }
 
 // ClaudeAuthBundle aggregates authentication data after OAuth flow completion

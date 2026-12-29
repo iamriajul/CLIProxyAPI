@@ -41,6 +41,11 @@ func RefreshClaude(ctx context.Context, cfg *config.Config, auth *cliproxyauth.A
 	claudeauth.StoreMetadataString(&auth.Metadata, "organization_name", td.OrganizationName)
 	SyncClaudePlanMetadata(auth, td.OrganizationType, td.RateLimitTier, td.ProfileResolved)
 	claudeauth.StoreMetadataValue(&auth.Metadata, "expired", td.Expire)
+	if claudeauth.NormalizeLoginEnd(claudeauth.ReadMetadataString(&auth.Metadata, claudeauth.RefreshTokenExpiresAtMetadataKey)) == "" {
+		claudeauth.LogLoginEnd(auth.ID, td.RefreshTokenExpiresAt)
+	}
+	// An answer without the date keeps the stored one.
+	claudeauth.StoreMetadataString(&auth.Metadata, claudeauth.RefreshTokenExpiresAtMetadataKey, td.RefreshTokenExpiresAt)
 	claudeauth.StoreMetadataValue(&auth.Metadata, "type", "claude")
 	claudeauth.StoreMetadataValue(&auth.Metadata, "last_refresh", time.Now().Format(time.RFC3339))
 	return auth, nil
