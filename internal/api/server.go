@@ -272,7 +272,7 @@ func NewServer(cfg *config.Config, authManager *auth.Manager, accessManager *sdk
 	s.mgmt = managementHandlers.NewHandler(cfg, configFilePath, authManager)
 	s.mgmtV8 = managementv8.NewHandler(authManager)
 	s.mgmt.SetPluginHost(optionState.pluginHost)
-	s.mgmt.SetConfigReloadHook(optionState.configReloadHook)
+	s.mgmt.SetConfigApplyHook(optionState.configReloadHook)
 	s.mgmt.SetPluginModelRefreshHook(optionState.pluginModelRefreshHook)
 	s.mgmt.SetEnabledPluginsModelRefreshHook(optionState.enabledPluginsModelRefreshHook)
 	if optionState.localPassword != "" {

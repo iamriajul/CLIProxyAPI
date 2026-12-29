@@ -637,6 +637,40 @@ go test ./sdk/cliproxy/auth/ -run 'TestMergeExistingAuthMetadataDropsTheOldLogin
 go test ./internal/api/handlers/management/ -run 'TestClaudeLoginEnd|TestImportClaudeToken' -count=1
 ```
 
+## global-proxy-gaps
+
+**The global proxy (`requests.proxy-url`) skips private search hosts, is in use when its change is answered, and can be passed by at a sign-in**
+
+- Web search: a self-hosted search endpoint on a private network cannot be reached
+  through an outside proxy, so the global proxy does not carry loopback, private and
+  link-local addresses, names without a dot, and `.local`, `.localhost` and `.internal`.
+  DNS is not asked. `web-search.proxy-url` still carries every host, and accepts
+  `direct`. A value that cannot be used fails the search; it used to go out directly.
+  A redirect from a public host to a private one is refused under every proxy setting:
+  without the global proxy, a public service could reach the inside through it.
+- `PUT`, `PATCH` and `DELETE /v8/management/config/requests/proxy-url` answer once the
+  running service uses the value, because clients send their next request right after the
+  answer. Until upstream v8.2.0 this was on `/v0/management/proxy-url`, where clients set
+  the proxy; upstream then removed the built-in v0 routes.
+  Saved but not in use is `500` with `saved_not_applied`, also when applying takes
+  longer than 20 seconds; it then goes on and may still finish. A failed save leaves the
+  running value alone. A value that is no proxy
+  setting is `400` and is not saved, because the service ignores it and connects
+  directly. Every other write, including one of the whole `/config` or `/config.yaml`,
+  still answers after the save.
+- `applySavedConfig` compares the hash of the file with the hash of the config in full
+  use, because a reload has many early exits and returns no result. A new exit upstream
+  needs nothing here, but `applyConfigRuntime` must record the hash as its last step.
+- A sign-in accepts `proxy_url: direct` or `none`. Upstream's check reuses the rule for
+  one request's proxy, which must be a concrete address; no reason is recorded.
+
+```bash
+go test ./internal/websearch/ -run 'TestSearXNGProxy|TestSearchRedirects|TestOtherSearchProviders|TestUnusableProxy|TestIsPrivateHost' -count=1
+go test ./sdk/api/handlers/ -run 'TestWebSearchConfigKeepsTheGlobalProxyApart' -count=1
+go test ./internal/api/handlers/management/ -run 'TestProxyURL|TestASignInCanBeDirect|TestStartOAuthV8Direct|TestImportClaudeTokenDirect' -count=1
+go test ./sdk/cliproxy/ -run 'TestProxyURLAnswerFollowsTheRunningService' -count=1
+```
+
 ## session-affinity-persistence
 
 **Session bindings survive a restart (`routing.session-affinity-persistence`, off by default)**

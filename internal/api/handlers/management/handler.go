@@ -55,7 +55,8 @@ type Handler struct {
 	postAuthHook                   coreauth.PostAuthHook
 	postAuthPersistHook            coreauth.PostAuthHook
 	pluginHost                     *pluginhost.Host
-	configReloadHook               func(context.Context, *config.Config)
+	configReloadHook               func(context.Context, *config.Config) error
+	appliedReloadErr               error
 	pluginModelRefreshHook         PluginModelRefreshFunc
 	enabledPluginsModelRefreshHook EnabledPluginsModelRefreshFunc
 	pluginStoreRegistryURL         string
@@ -248,6 +249,19 @@ func (h *Handler) SetPluginHost(host *pluginhost.Host) {
 
 // SetConfigReloadHook updates the callback used after management saves config changes.
 func (h *Handler) SetConfigReloadHook(hook func(context.Context, *config.Config)) {
+	if hook == nil {
+		h.SetConfigApplyHook(nil)
+		return
+	}
+	h.SetConfigApplyHook(func(ctx context.Context, cfg *config.Config) error {
+		hook(ctx, cfg)
+		return nil
+	})
+}
+
+// SetConfigApplyHook is SetConfigReloadHook for a callback that also tells whether
+// the running service uses the saved config when it returns.
+func (h *Handler) SetConfigApplyHook(hook func(context.Context, *config.Config) error) {
 	if h == nil {
 		return
 	}
@@ -301,23 +315,26 @@ func (h *Handler) saveConfigAndSnapshotLocked(c *gin.Context) (configReloadSnaps
 
 // reloadConfigAfterManagementSave reloads from an independent config snapshot.
 // Callers must pass a full Config clone captured immediately after a successful save.
-func (h *Handler) reloadConfigAfterManagementSave(ctx context.Context, snapshot configReloadSnapshot) {
+// The error tells that the running service does not use the saved config.
+func (h *Handler) reloadConfigAfterManagementSave(ctx context.Context, snapshot configReloadSnapshot) error {
 	if h == nil || snapshot.cfg == nil || snapshot.generation == 0 {
-		return
+		return nil
 	}
 	h.reloadMu.Lock()
 	defer h.reloadMu.Unlock()
 
 	h.mu.Lock()
 	if snapshot.generation < h.appliedReloadGeneration {
-		h.mu.Unlock()
-		return
+		// A later reload has read the same file, so its result covers this save.
+		defer h.mu.Unlock()
+		return h.appliedReloadErr
 	}
 	hook := h.configReloadHook
 	host := h.pluginHost
 	h.mu.Unlock()
+	var errApply error
 	if hook != nil {
-		hook(ctx, snapshot.cfg)
+		errApply = hook(ctx, snapshot.cfg)
 	} else if host != nil {
 		host.ApplyConfig(ctx, snapshot.cfg)
 	}
@@ -325,8 +342,10 @@ func (h *Handler) reloadConfigAfterManagementSave(ctx context.Context, snapshot 
 	h.mu.Lock()
 	if snapshot.generation > h.appliedReloadGeneration {
 		h.appliedReloadGeneration = snapshot.generation
+		h.appliedReloadErr = errApply
 	}
 	h.mu.Unlock()
+	return errApply
 }
 
 // reloadConfigAfterManagementSaveAsync reloads from an independent config snapshot.

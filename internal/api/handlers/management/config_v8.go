@@ -12,6 +12,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/clienterror"
 	"github.com/router-for-me/CLIProxyAPI/v8/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
+	log "github.com/sirupsen/logrus"
 	"gopkg.in/yaml.v3"
 )
 
@@ -224,6 +226,14 @@ func (h *Handler) ConfigV8(c *gin.Context) {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "invalid_config", "message": err.Error()})
 		return
 	}
+	proxyURLWrite := path == globalProxyURLPath
+	if proxyURLWrite {
+		// An unusable value would be ignored and every request would go out directly.
+		if _, errProxy := proxyutil.Parse(next.ProxyURL); errProxy != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid proxy-url", "message": errProxy.Error()})
+			return
+		}
+	}
 	if err = config.ValidateV8Config(data); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_config", "message": err.Error()})
 		return
@@ -277,8 +287,20 @@ func (h *Handler) ConfigV8(c *gin.Context) {
 		h.authCache.invalidate()
 	}
 	snapshot := h.reloadSnapshotConfigLocked()
-	h.reloadConfigAfterManagementSaveAsync(c.Request.Context(), snapshot)
 	c.Header("ETag", configV8ETag(next.SourceHash))
+	if proxyURLWrite {
+		// The reload needs the lock that the deferred unlock releases.
+		h.mu.Unlock()
+		errApply := h.waitForConfigReload(c.Request.Context(), snapshot)
+		h.mu.Lock()
+		if errApply != nil {
+			log.Errorf("proxy-url was saved but not applied: %v", errApply)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "saved_not_applied", "message": "proxy-url was saved but not applied: " + errApply.Error()})
+			return
+		}
+	} else {
+		h.reloadConfigAfterManagementSaveAsync(c.Request.Context(), snapshot)
+	}
 	useConfigServerID(c, id)
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "config-version": 8, "server-id": id})
 }

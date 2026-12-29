@@ -49,6 +49,10 @@ type Service struct {
 	appliedRoutingState    *routingRuntimeState
 	affinityPersistence    *sessionAffinityPersistence
 
+	// appliedConfigHash is the SourceHash of the config the runtime uses in full.
+	// Guarded by configRuntimeMu.
+	appliedConfigHash string
+
 	// proxyPoolPublisher scopes connection-pool fencing to this service, so a reload
 	// here never retires config snapshots served by another service.
 	proxyPoolPublisher uint64

@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/proxyutil"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -33,21 +35,64 @@ func browserHeaders() map[string]string {
 	}
 }
 
-// httpClient builds a transport honoring ProxyURL, else the environment.
+// httpClient builds a transport honoring ProxyURL, else GlobalProxyURL, else
+// the environment.
 func httpClient(cfg Config) *http.Client {
 	transport := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
+		Proxy:                 proxyFor(cfg),
 		MaxIdleConnsPerHost:   4,
 		ResponseHeaderTimeout: 15 * time.Second,
 	}
-	if proxyURL := strings.TrimSpace(cfg.ProxyURL); proxyURL != "" {
-		if parsed, errParse := url.Parse(proxyURL); errParse == nil {
-			transport.Proxy = http.ProxyURL(parsed)
-		} else {
-			log.Warnf("websearch: invalid proxy URL: %v", errParse)
+	return &http.Client{Transport: transport, CheckRedirect: checkRedirect}
+}
+
+// checkRedirect keeps the limit of net/http and stops a public service from sending
+// the search on to a private host, which is reached without the global proxy.
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if isPrivateHost(req.URL.Hostname()) && !isPrivateHost(via[len(via)-1].URL.Hostname()) {
+		return errors.New("refused a redirect from a public host to a private one")
+	}
+	return nil
+}
+
+func proxyFor(cfg Config) func(*http.Request) (*url.URL, error) {
+	setting, errParse := proxyutil.Parse(cfg.ProxyURL)
+	global := errParse == nil && setting.Mode == proxyutil.ModeInherit
+	if global {
+		setting, errParse = proxyutil.Parse(cfg.GlobalProxyURL)
+	}
+	if errParse == nil && setting.Mode == proxyutil.ModeInherit {
+		return http.ProxyFromEnvironment
+	}
+	return func(req *http.Request) (*url.URL, error) {
+		if global && isPrivateHost(req.URL.Hostname()) {
+			return nil, nil
+		}
+		// An unusable setting fails the search instead of going out directly.
+		return setting.URL, errParse
+	}
+}
+
+// isPrivateHost reports whether an outbound proxy cannot be expected to reach
+// host. It goes by the name alone and never asks DNS.
+func isPrivateHost(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if addr, errParse := netip.ParseAddr(host); errParse == nil {
+		addr = addr.Unmap()
+		return addr.IsUnspecified() || addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast()
+	}
+	if !strings.Contains(host, ".") {
+		return true
+	}
+	for _, suffix := range []string{".local", ".localhost", ".internal"} {
+		if strings.HasSuffix(host, suffix) {
+			return true
 		}
 	}
-	return &http.Client{Transport: transport}
+	return false
 }
 
 func doerFor(cfg Config) Doer {

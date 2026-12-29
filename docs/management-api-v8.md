@@ -79,6 +79,7 @@ the corresponding group value. Legacy field names are rejected by v8 writes.
 | `/config/api-keys/codex` | Codex upstream groups. |
 | `/config/client/codex/optimize-multi-agent-v2` | Boolean, default `false`; applies to Codex clients across OAuth and API-key routes. |
 | `/config/observability/logs/debug` | A boolean, for example `true`. |
+| `/config/requests/proxy-url` | The global proxy, for example `"http://proxy.example:8080"`. A write of this path answers once the running service uses the value. `500` with `saved_not_applied` means it is stored but not in use, and a value that is no proxy setting is `400`. |
 | `/config/routing/retry/request-retry` | A number, for example `0`. |
 | `/config/plugins/configs/<id>` | A plugin configuration object. |
 
@@ -271,6 +272,9 @@ An unsupported value returns `400` with `invalid flow`. `proxy_url`, `name` and
 `auth_index` work as in the default flow, and an account that does not match the named
 credential is refused. The v0 login URLs accept `flow` as a query parameter.
 
+`proxy_url` in the POST body is used for the sign-in and saved with the credential.
+`direct` or `none` signs in without any proxy, also when a global one is set.
+
 ```http
 POST /v8/management/oauth/auth-url
 Authorization: Bearer <management-key>
@@ -342,7 +346,7 @@ Content-Type: application/json
 ```
 
 Optional fields are `expires_at`, a future RFC3339 time, and `proxy_url`, which is used
-for the check and saved with the credential. The token does not say when it ends, so
+for the check and saved with the credential (`direct` or `none` uses no proxy). The token does not say when it ends, so
 the end is stored only when `expires_at` is given, and then returned as `expires_at` and
 [`refresh_token_expires_at`](#when-a-claude-login-ends).
 
