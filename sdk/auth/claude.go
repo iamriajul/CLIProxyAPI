@@ -199,6 +199,7 @@ waitForCallback:
 		return nil, err
 	}
 	fmt.Println("Claude authentication successful")
+	claude.LogLoginEnd(record.ID, authBundle.TokenData.RefreshTokenExpiresAt)
 	if authBundle.APIKey != "" {
 		fmt.Println("Claude API key obtained and stored")
 	}
@@ -231,6 +232,9 @@ func buildClaudeLoginRecord(authSvc *claude.ClaudeAuth, authBundle *claude.Claud
 	}
 	if tokenStorage.RateLimitTier != "" {
 		metadata["rate_limit_tier"] = tokenStorage.RateLimitTier
+	}
+	if tokenStorage.RefreshTokenExpiresAt != "" {
+		metadata[claude.RefreshTokenExpiresAtMetadataKey] = tokenStorage.RefreshTokenExpiresAt
 	}
 	if len(tokenStorage.DeviceIDs) > 0 {
 		metadata[claude.ClaudeDeviceIDsMetadataKey] = append([]string(nil), tokenStorage.DeviceIDs...)

@@ -52,7 +52,7 @@ func TestImportClaudeToken(t *testing.T) {
 	expiresAt := time.Now().Add(300 * 24 * time.Hour).UTC().Format(time.RFC3339)
 	// A terminal wraps the token, so the paste carries a line break.
 	code, imported := f.do(http.MethodPost, claudeImportURL, fmt.Sprintf(`{"token":"sk-ant-oat01-FAKE-\n  long-lived-token","label":"Work","expires_at":%q,"proxy_url":%q}`, expiresAt, newProxyURLForTest()))
-	if code != http.StatusOK || imported["label"] != "Work" || imported["long_lived"] != true || imported["expires_at"] != expiresAt {
+	if code != http.StatusOK || imported["label"] != "Work" || imported["long_lived"] != true || imported["expires_at"] != expiresAt || imported["refresh_token_expires_at"] != expiresAt {
 		t.Fatalf("import = %d %v", code, imported)
 	}
 	if *proxyURL != newProxyURLForTest() {
@@ -72,6 +72,7 @@ func TestImportClaudeToken(t *testing.T) {
 	for key, want := range map[string]any{
 		"label": "Work", "provider": "claude", "status": "active", "unavailable": false, "long_lived": true,
 		"supports_quota": false, "renewal_state": "not_renewable", "requires_sign_in": false, "access_token_expires_at": expiresAt,
+		"refresh_token_expires_at": expiresAt,
 	} {
 		if entry[key] != want {
 			t.Errorf("listed %s = %v, want %v", key, entry[key], want)
