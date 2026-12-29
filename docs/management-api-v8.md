@@ -343,7 +343,8 @@ Content-Type: application/json
 
 Optional fields are `expires_at`, a future RFC3339 time, and `proxy_url`, which is used
 for the check and saved with the credential. The token does not say when it ends, so
-the end is stored only when `expires_at` is given.
+the end is stored only when `expires_at` is given, and then returned as `expires_at` and
+[`refresh_token_expires_at`](#when-a-claude-login-ends).
 
 ```json
 {
@@ -373,6 +374,23 @@ The credential is never refreshed. `GET /credentials` lists it with `long_lived:
 `supports_quota: false` and `renewal_state: "not_renewable"`. The token may read neither
 usage nor profile, so show quota as unavailable instead of as an error. The live quota
 request is skipped, and quota windows still come from the headers of answered requests.
+
+### When a Claude login ends
+
+A Claude login has an end date, about four weeks after the sign-in, and refreshing does
+not extend it. `GET /credentials` and `GET /v0/management/auth-files` return it for
+Claude accounts:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `refresh_token_expires_at` | optional RFC3339 string, UTC | The latest time at which the login ends. Sign in again before then. |
+
+The date comes from `refresh_token_expires_in` in Anthropic's token answers. It is read at
+the sign-in and at every refresh, and stored under the same name in the credential file,
+so an account added earlier can learn its date at its next refresh. An answer without it
+keeps the stored date. A new sign-in replaces the date, or removes it when Anthropic does
+not send one, because the old date belongs to the old login. The field is absent while the
+date is unknown. For a long-lived token it is the `expires_at` given at the import.
 
 ### Sign in with ChatGPT (SIWC) binding
 

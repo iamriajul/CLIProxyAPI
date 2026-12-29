@@ -273,6 +273,9 @@ func (h *Handler) requestAnthropicToken(c *gin.Context, alwaysTrackOutcome bool)
 		if tokenStorage.RateLimitTier != "" {
 			metadata["rate_limit_tier"] = tokenStorage.RateLimitTier
 		}
+		if tokenStorage.RefreshTokenExpiresAt != "" {
+			metadata[claude.RefreshTokenExpiresAtMetadataKey] = tokenStorage.RefreshTokenExpiresAt
+		}
 		if len(tokenStorage.DeviceIDs) > 0 {
 			metadata[claude.ClaudeDeviceIDsMetadataKey] = append([]string(nil), tokenStorage.DeviceIDs...)
 		}
@@ -288,6 +291,7 @@ func (h *Handler) requestAnthropicToken(c *gin.Context, alwaysTrackOutcome bool)
 		if !okSaved {
 			return
 		}
+		claude.LogLoginEnd(record.ID, tokenStorage.RefreshTokenExpiresAt)
 
 		fmt.Printf("Authentication successful! Token saved to %s\n", savedPath)
 		if bundle.APIKey != "" {
