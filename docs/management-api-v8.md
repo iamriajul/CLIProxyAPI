@@ -264,6 +264,9 @@ An unsupported value returns `400` with `invalid flow`. `proxy_url`, `name` and
 `auth_index` work as in the default flow, and an account that does not match the named
 credential is refused. The v0 login URLs accept `flow` as a query parameter.
 
+`proxy_url` in the POST body is used for the sign-in and saved with the credential.
+`direct` or `none` signs in without any proxy, also when a global one is set.
+
 ```http
 POST /v8/management/oauth/auth-url
 Authorization: Bearer <management-key>
@@ -335,7 +338,7 @@ Content-Type: application/json
 ```
 
 Optional fields are `expires_at`, a future RFC3339 time, and `proxy_url`, which is used
-for the check and saved with the credential. The token does not say when it ends, so
+for the check and saved with the credential (`direct` or `none` uses no proxy). The token does not say when it ends, so
 the end is stored only when `expires_at` is given, and then returned as `expires_at` and
 [`refresh_token_expires_at`](#when-a-claude-login-ends). `POST /v0/management/claude/import`
 is the same operation.

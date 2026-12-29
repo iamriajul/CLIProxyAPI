@@ -149,6 +149,9 @@ type Config struct {
 	// ProxyURL overrides the process proxy for search transports.
 	// Empty honors ProxyFromEnvironment.
 	ProxyURL string `yaml:"proxy-url,omitempty" json:"-"`
+	// GlobalProxyURL is the server-wide proxy, set by the caller and never read
+	// from the file. It carries every host except those on a private network.
+	GlobalProxyURL string `yaml:"-" json:"-"`
 
 	doer        Doer
 	routeSearch RouteSearcher
