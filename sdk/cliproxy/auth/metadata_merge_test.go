@@ -983,3 +983,11 @@ func TestMergeRefreshedAuthClonesUpdatedModelState_Issue8711(t *testing.T) {
 		t.Fatalf("mergedState.LastError mutated through aliased pointer: %+v", mergedState.LastError)
 	}
 }
+
+func TestMergeExistingAuthMetadataDropsTheOldLoginEnd(t *testing.T) {
+	target := &Auth{Provider: "claude", Metadata: map[string]any{}}
+	MergeExistingAuthMetadata(target, map[string]any{"refresh_token_expires_at": "2030-01-01T00:00:00Z", "note": "kept"})
+	if end, present := target.Metadata["refresh_token_expires_at"]; present || target.Metadata["note"] != "kept" {
+		t.Fatalf("login end = %v, metadata %v", end, target.Metadata)
+	}
+}

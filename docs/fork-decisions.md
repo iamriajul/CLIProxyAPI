@@ -612,6 +612,31 @@ go test ./sdk/cliproxy/auth/ -run 'ClaudeSetupToken'
 go test ./internal/quota/ -run 'TestClaudeFetchSkipsLongLivedToken'
 ```
 
+## claude-login-end-date
+
+**A Claude account tells when its login ends (`refresh_token_expires_at`)**
+
+A Claude login ends about four weeks after the sign-in, and a refresh does not extend
+it, so an account stopped without a warning. Fields and rules are in
+[management-api-v8.md](management-api-v8.md#when-a-claude-login-ends). Upstream #7077
+proposed the same field and was closed without a merge; take upstream's when it lands.
+
+- `refresh_token_expires_in` has not been seen in a real answer here. The official CLI
+  contains the name. Without it nothing changes, and a malformed value never fails a
+  refresh, because the answer already replaced the single-use refresh token.
+- The date belongs to one login. It is a token field in `IsAuthTokenPayloadKey`, so a new
+  sign-in never inherits the old date.
+- It is on v0 as well as on v8, because clients of both lists need it.
+- A long-lived token's end is its stored `expired`. Anthropic does not tell it, and one
+  year from the import would be a guess, so it is absent unless the importer gave it.
+
+```bash
+go test ./internal/auth/claude/ -run 'TestLoginEnd' -count=1
+go test ./sdk/auth/ -run 'TestClaudeLoginEnd' -count=1
+go test ./sdk/cliproxy/auth/ -run 'TestMergeExistingAuthMetadataDropsTheOldLoginEnd' -count=1
+go test ./internal/api/handlers/management/ -run 'TestClaudeLoginEnd|TestImportClaudeToken' -count=1
+```
+
 ## session-affinity-persistence
 
 **Session bindings survive a restart (`routing.session-affinity-persistence`, off by default)**
