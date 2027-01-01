@@ -570,17 +570,14 @@ answers and error codes are in
 - **Claude and Antigravity** return to the provider's hosted code page, the address
   that the official CLIs use without a local browser. Google refuses the device grant
   for both Antigravity clients.
-- **Antigravity's code page uses the unified Google client, on v8 and on v0.** Official
+- **Antigravity's code page uses the unified Google client.** Official
   CLI 1.6.3 does so when no local browser can call back (`agy login --no-browser` prints
   the address). The credential stores `oauth_client`, so refreshes use the same client.
-  Only the default v0 login keeps upstream's older consumer client.
 - The callback file holds the code. It is written only while the session is pending and
-  removed when the session ends, and access logs leave out the query of the v0 session
-  addresses as they do on v8.
+  removed when the session ends, and access logs leave out the query of the retired v0
+  session addresses as they do on v8, because an old client can still send a code there.
 - Error codes exist only on sessions started with `flow`, so older clients read the
   answers they know.
-- The options are on v8 and on the v0 login URLs, because clients of the other device
-  logins and key imports use both.
 - Sign in with ChatGPT is not offered as a first login: OpenAI accepts only a loopback
   return address for a dynamically registered client and has no device login for it.
 
@@ -626,7 +623,6 @@ proposed the same field and was closed without a merge; take upstream's when it 
   refresh, because the answer already replaced the single-use refresh token.
 - The date belongs to one login. It is a token field in `IsAuthTokenPayloadKey`, so a new
   sign-in never inherits the old date.
-- It is on v0 as well as on v8, because clients of both lists need it.
 - A long-lived token's end is its stored `expired`. Anthropic does not tell it, and one
   year from the import would be a guess, so it is absent unless the importer gave it.
 
@@ -702,4 +698,21 @@ Drop this when upstream stores bindings itself.
 go test ./sdk/cliproxy/session -run 'Restore' -count=1
 go test ./sdk/cliproxy/auth -run 'SessionBindings|Restore|BindingIsKept|BindingLeaves|SnapshotCovers' -count=1
 go test ./sdk/cliproxy -run 'SessionAffinityP|AccountsAreRegistered|FailedStart|BindingsOfRemoved|SlowAccounts|RunRestores' -count=1
+```
+
+## fork-management-on-v8
+
+**The management operations this fork adds are served on `/v8/management` only**
+
+Upstream v8.2.0 removed its built-in `/v0/management` routes, and the fork follows. Key
+imports, the Z.AI sign-in and the models.dev status were on v0 alone until then, while
+the fork's panel already asked for them on v8. The old paths answer `404` and stay
+reserved, so a plugin cannot receive a key that an old client still sends there.
+
+The Z.AI sign-in honors what the v8 endpoint accepts: `proxy_url` for this login, and
+`name` or `auth_index` to sign in to an existing credential again.
+
+```bash
+go test ./internal/api/ -run 'TestForkManagementRoutesAreOnV8' -count=1
+go test ./internal/api/handlers/management/ -run 'TestZaiOAuthV8' -count=1
 ```

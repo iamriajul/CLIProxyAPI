@@ -81,6 +81,12 @@ type xaiOAuthService interface {
 	CreateTokenStorage(bundle *xaiauth.AuthBundle) *xaiauth.TokenStorage
 }
 
+type zaiOAuthService interface {
+	StartDeviceFlow(context.Context, string) (*zaiauth.DeviceCodeResponse, error)
+	WaitForAuthorization(ctx context.Context, code, state, redirectURI string) (*zaiauth.AuthBundle, error)
+	CreateTokenStorage(*zaiauth.AuthBundle) *zaiauth.TokenStorage
+}
+
 type metaOAuthService interface {
 	StartDeviceFlow(ctx context.Context) (*metaauth.DeviceCodeResponse, error)
 	WaitForAuthorization(ctx context.Context, dc *metaauth.DeviceCodeResponse) (*metaauth.MetaAuthBundle, error)
@@ -99,6 +105,9 @@ var (
 	}
 	newMetaOAuthService = func(cfg *config.Config, proxyURL string) metaOAuthService {
 		return metaauth.NewMetaAuthWithProxyURL(cfg, proxyURL)
+	}
+	newZaiOAuthService = func(cfg *config.Config, proxyURL string) zaiOAuthService {
+		return zaiauth.NewZaiAuthWithProxyURL(cfg, proxyURL)
 	}
 )
 
@@ -2344,7 +2353,9 @@ func (h *Handler) RequestZaiToken(c *gin.Context) {
 		return
 	}
 
-	authSvc := zaiauth.NewZaiAuth(h.cfg)
+	sessionProxyURL := oauthSessionProxyURLFromContext(c)
+	cfg := h.oauthConfigWithProxy(sessionProxyURL)
+	authSvc := newZaiOAuthService(cfg, sessionProxyURL)
 	redirectURI := zaiauth.RedirectURI()
 	deviceFlow, errStart := authSvc.StartDeviceFlow(ctx, state)
 	if errStart != nil {
@@ -2357,7 +2368,15 @@ func (h *Handler) RequestZaiToken(c *gin.Context) {
 		authURL = strings.TrimSpace(deviceFlow.VerificationURI)
 	}
 
-	RegisterOAuthSession(state, "zai")
+	RegisterOAuthSessionWithProxy(state, "zai", sessionProxyURL)
+	response := gin.H{
+		"status":     "ok",
+		"url":        authURL,
+		"state":      state,
+		"flow":       "oauth-code-manual",
+		"expires_in": int(zaiauth.MaxPollDuration / time.Second),
+	}
+	bindOAuthSessionTarget(c, state, response)
 
 	go func() {
 		pollCtx, cancelPoll := context.WithCancel(ctx)
@@ -2365,7 +2384,7 @@ func (h *Handler) RequestZaiToken(c *gin.Context) {
 		go watchOAuthSessionCancel(pollCtx, cancelPoll, state, "zai")
 
 		fmt.Println("Waiting for Z.AI authentication...")
-		waitFile := filepath.Join(h.cfg.AuthDir, fmt.Sprintf(".oauth-zai-%s.oauth", state))
+		waitFile := filepath.Join(cfg.AuthDir, fmt.Sprintf(".oauth-zai-%s.oauth", state))
 		deadline := time.Now().Add(zaiauth.MaxPollDuration)
 		var code string
 		for {
@@ -2417,8 +2436,8 @@ func (h *Handler) RequestZaiToken(c *gin.Context) {
 			if !IsOAuthSessionPending(state, "zai") {
 				return
 			}
-			log.Errorf("Z.AI authentication failed: %v", errWait)
-			SetOAuthSessionError(state, oauthSessionErrorWithCause("Authentication failed", errWait))
+			log.Errorf("Z.AI authentication failed: %s", redactSessionProxyInString(errWait.Error(), sessionProxyURL))
+			SetOAuthSessionError(state, redactSessionProxyInString(oauthSessionErrorWithCause("Authentication failed", errWait), sessionProxyURL))
 			return
 		}
 		if !IsOAuthSessionPending(state, "zai") {
@@ -2463,26 +2482,14 @@ func (h *Handler) RequestZaiToken(c *gin.Context) {
 				"base_url":  zaiauth.ZaiAnthropicBaseURL,
 			},
 		}
-		if errGuard := guardOAuthSessionPendingForSave(state, "zai"); errGuard != nil {
-			return
-		}
-		savedPath, errSave := h.saveTokenRecord(ctx, record)
-		if errSave != nil {
-			log.Errorf("Failed to save Z.AI token to file: %v", errSave)
-			SetOAuthSessionError(state, "Failed to save token to file")
+		savedPath, okSaved := h.commitAndCompleteBuiltinOAuthSession(ctx, state, "zai", sessionProxyURL, record, "Failed to save token to file", false)
+		if !okSaved {
 			return
 		}
 
-		CompleteOAuthSession(state)
 		fmt.Printf("Authentication successful! Token saved to %s\n", savedPath)
 		fmt.Println("You can now use Z.AI services through this CLI")
 	}()
 
-	c.JSON(200, gin.H{
-		"status":     "ok",
-		"url":        authURL,
-		"state":      state,
-		"flow":       "oauth-code-manual",
-		"expires_in": int(zaiauth.MaxPollDuration / time.Second),
-	})
+	c.JSON(200, response)
 }

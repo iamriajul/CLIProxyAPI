@@ -175,6 +175,8 @@ retain the corresponding business operation's fields.
 | `/routing/cooldown/reset` | POST | Clear credential cooldown. |
 | `/routing/session-affinity` | DELETE | Release session-affinity bindings for one `session_id` or one credential (`auth_index` / `name`). |
 | `/routing/model-definitions/<channel>` | GET | Get model definitions. |
+| `/modelsdev/status` | GET | Tell whether OpenCode Go models come from models.dev or from the built-in list, and since when. |
+| `/modelsdev/refresh` | POST | Fetch models.dev now. |
 | `/observability/logs` | GET, DELETE | Read or clear application logs. |
 | `/observability/logs/errors` | GET | List error-log files. |
 | `/observability/logs/errors/<name>` | GET | Download an error-log file. |
@@ -190,6 +192,8 @@ retain the corresponding business operation's fields.
 | `/credentials/verify` | POST | Run an operator-triggered, account-pinned inference verification using an isolated session and minimal 1-token prompt. |
 | `/oauth/import?provider=vertex` | POST | Import a Vertex service account using a multipart `file` upload. |
 | `/oauth/import?provider=claude` | POST | Import a long-lived token made by `claude setup-token`. |
+| `/zai/import` | POST | Import a Z.AI dashboard key: `{"api_key":"..."}`. |
+| `/opencode/import` | POST | Import an OpenCode Zen Go key: `{"api_key":"...","base_url":"..."}`. `base_url` is optional. |
 | `/oauth/auth-url?provider=<provider>` | GET, POST | Start built-in or plugin OAuth (supports `name`/`auth_index` for targeted credential recovery and optional `verify` opt-in). |
 | `/oauth/siwc/bind` | POST | Start SIWC binding to an existing file-backed Codex OAuth credential. |
 | `/oauth/siwc/status` | GET | Read local SIWC credential status (`off`, `valid`, or `invalid`). |
@@ -270,7 +274,7 @@ to use another way. Without `flow`, nothing changes.
 
 An unsupported value returns `400` with `invalid flow`. `proxy_url`, `name` and
 `auth_index` work as in the default flow, and an account that does not match the named
-credential is refused. The v0 login URLs accept `flow` as a query parameter.
+credential is refused.
 
 `proxy_url` in the POST body is used for the sign-in and saved with the credential.
 `direct` or `none` signs in without any proxy, also when a global one is set.
@@ -382,8 +386,7 @@ request is skipped, and quota windows still come from the headers of answered re
 ### When a Claude login ends
 
 A Claude login has an end date, about four weeks after the sign-in, and refreshing does
-not extend it. `GET /credentials` and `GET /v0/management/auth-files` return it for
-Claude accounts:
+not extend it. `GET /credentials` returns it for Claude accounts:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -542,6 +545,9 @@ example, send `true` to `PUT /v8/management/config/observability/logs/debug`.
 | Set the retry count | `/config/routing/retry/request-retry` |
 | List or upload credentials | `/credentials` |
 | Start a Codex login | `/oauth/auth-url?provider=codex` |
+| Start a Z.AI login | `/oauth/auth-url?provider=zai` |
+| Import a Z.AI, OpenCode or Claude key | `/zai/import`, `/opencode/import`, `/oauth/import?provider=claude` |
+| Read or refresh the models.dev catalog | `/modelsdev/status`, `/modelsdev/refresh` |
 | Submit a callback, check status, or cancel a login | `/oauth/callback`, `/oauth/status`, `/oauth/session` |
 | Read logs or pop usage records | `/observability/logs`, `/observability/usage/queue` |
 
